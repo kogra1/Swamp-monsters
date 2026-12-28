@@ -1,0 +1,5 @@
+{
+    "name": "SwampMonsters.Editor",
+    "references": [ "SwampMonsters" ],
+    "includePlatforms": [ "Editor" ]
+}

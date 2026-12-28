@@ -1,0 +1,260 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SwampMonsters
+{
+    /// <summary>
+    /// Anything that walks. There are no animations: each planted foot lets its leg push up on the body at the hip, and that
+    /// is all that holds the monster off the ground. Cut a leg and that corner sags; cut enough and it falls over.
+    /// </summary>
+    public abstract class Legged : Creature
+    {
+        public sealed class Leg
+        {
+            public Limb Limb;
+            /// <summary>Where the foot likes to be, relative to the body (height ignored).</summary>
+            public Vector3 Rest;
+            public int Gang;
+            public Vector3 Foot, FootVelocity, From, To;
+            public float Phase;
+            public bool Stepping, Bearing;
+        }
+
+        protected readonly List<Leg> Legs = new();
+        protected float StandHeight = 1f, WalkSpeed = 3f, TurnRate = 140f, StepTime = .28f, StepHeight = .35f, Stride = .7f;
+        protected float LegHertz = 6f, Accel = 14f, Balance = 1f, KneeLift = 1.2f;
+        /// <summary>The hardest a leg can pull its foot along, in m/s². Hold it back with more than this and it stumbles.</summary>
+        protected float LegPower = 220f;
+        /// <summary>Fewer working legs than this and it cannot stand.</summary>
+        protected int LegsNeeded = 3;
+        /// <summary>Small things skitter over water; big ones wade.</summary>
+        protected bool Skitters;
+        /// <summary>How wide a berth it gives trees.</summary>
+        protected float Girth = 1f;
+        /// <summary>Set while galloping: the body carries its own weight, and the legs only have to look busy.</summary>
+        protected bool Gallop;
+        /// <summary>Legs a tight wire has to hold together before it goes down.</summary>
+        public int BindCount { get; protected set; } = 2;
+
+        /// <summary>What the brain wants: velocity over the ground, and which way to look.</summary>
+        protected Vector3 Drive, Facing = Vector3.forward;
+        /// <summary>Extra crouch (negative) or stretch, in metres.</summary>
+        protected float Lift;
+        /// <summary>Set while leaping: legs stop pushing until it lands.</summary>
+        protected float AirborneUntil;
+
+        public int WorkingLegs { get; private set; }
+        public bool Standing { get; private set; }
+        public bool CanStand => WorkingLegs >= LegsNeeded;
+        public override bool InControl => base.InControl && Standing;
+        protected override float MaxStrength => CanStand ? 1f : .4f;
+
+        bool wasLimp;
+        float onBack;
+
+        protected Leg AddLeg(Chunk body, Vector3 socket, Vector3 rest, Mold upper, Mold lower, float l1, float l2, Substance made, float health, int gang)
+        {
+            var t = body.transform;
+            var hip = t.TransformPoint(socket);
+            var foot = t.TransformPoint(new Vector3(rest.x, 0, rest.z));
+            foot.y = Floor(foot);
+            Limb.Pose(hip, foot, Pole(t, rest), l1, l2, out var knee, out var ru, out var rl);
+            var leg = new Leg
+            {
+                Limb = new Limb(body, socket, Add(upper, hip, ru, made, Role.Limb, health), Add(lower, knee, rl, made, Role.Limb, health), l1, l2),
+                Rest = rest, Gang = gang, Foot = foot,
+            };
+            Legs.Add(leg);
+            return leg;
+        }
+
+        Vector3 Pole(Transform body, Vector3 rest) => body.TransformDirection(new Vector3(rest.x, 0, rest.z).normalized) + Vector3.up * KneeLift;
+
+        protected float Floor(Vector3 p)
+        {
+            float g = Terra.At(p);
+            return Skitters ? Mathf.Max(g, Terra.WaterLevel - .08f) : g;
+        }
+
+        protected override void FixedUpdate()
+        {
+            base.FixedUpdate();
+            if (Alive && Core) Walk(Time.fixedDeltaTime);
+        }
+
+        void Walk(float dt)
+        {
+            var body = Core.Body;
+            var t = Core.transform;
+            bool airborne = Time.time < AirborneUntil;
+
+            WorkingLegs = 0;
+            foreach (var l in Legs) if (l.Limb.Whole) WorkingLegs++;
+
+            bool limp = Strength < .06f;
+            bool trying = !limp && CanStand && !airborne;
+            if (trying && wasLimp) Regroup();
+            wasLimp = !trying;
+
+            // From its back, something with short legs finds nothing to push on. It kicks the air for a while, then rolls.
+            onBack = trying && t.up.y < .2f ? onBack + dt : 0;
+            if (onBack > GetUpTime * 2f) { RollOver(t); trying = false; }
+
+            var velocity = body.linearVelocity.Flat();
+            if (trying && !Gallop) Drive = Terra.Steer(t.position, Drive, Girth);
+            Step(dt, velocity, trying);
+
+            // How many legs are really holding weight: foot near where it was planted, and near the ground.
+            int bearing = 0;
+            float floor = 0;
+            var lean = Vector3.zero;
+            foreach (var l in Legs)
+            {
+                l.Bearing = false;
+                if (!l.Limb.Whole) { lean += t.TransformDirection(l.Rest.normalized); continue; }
+                if (!trying) continue;
+                if (Gallop && t.position.y - Floor(t.position) < StandHeight * 1.35f) { l.Bearing = true; bearing++; floor += Floor(t.position); continue; }
+                if (l.Stepping) continue;
+                var tip = l.Limb.Tip;
+                float slack = l.Limb.Reach * .2f;
+                bool reaches = (l.Limb.SocketWorld - l.Foot).sqrMagnitude < l.Limb.Reach * l.Limb.Reach * 1.05f;
+                if (!reaches || (tip - l.Foot).sqrMagnitude > slack * slack * 1.6f) continue;
+                l.Bearing = true;
+                bearing++;
+                floor += l.Foot.y;
+            }
+            floor = bearing > 0 ? floor / bearing : Floor(t.position);
+            Standing = trying && bearing >= Mathf.Max(1, LegsNeeded / 2) && t.up.y > .3f;
+
+            float share = Mathf.Min(1f, bearing / Mathf.Max(1f, Legs.Count * .5f));
+            if (bearing > 0)
+            {
+                float error = Mathf.Clamp(floor + StandHeight + Lift - t.position.y, -.6f * StandHeight, .5f * StandHeight);
+                float lift = Mathf.Max(0, -Physics.gravity.y + error * 95f - body.linearVelocity.y * 17f) * TotalMass * Strength * share;
+                foreach (var l in Legs) if (l.Bearing) body.AddForceAtPosition(Vector3.up * (lift / bearing), l.Limb.SocketWorld);
+
+                // On a tight wire the feet skid. Bracing with all its strength, a big one could hardly be shifted at all.
+                float brace = Time.time - WiredAt < .12f ? 2.6f : 7f;
+                var push = Vector3.ClampMagnitude((Drive - velocity) * brace, Accel) * (share * Strength);
+                body.AddForce(push * TotalMass);
+                Balancing(body, t, lean, push, share);
+            }
+
+            foreach (var l in Legs)
+            {
+                if (!l.Limb.HasUpper) continue;
+                if (limp) { l.Limb.Relax(); continue; }
+                var foot = l.Foot;
+                if (!trying) foot = Flail(t, l, airborne);
+                l.Limb.Stretch(foot, Pole(t, l.Rest), LegHertz * Mathf.Lerp(.35f, 1f, Strength));
+                if (trying && l.Limb.Whole) l.Limb.Haul(foot, l.FootVelocity, 4.8f, LegPower * Strength);
+            }
+        }
+
+        void Balancing(Rigidbody body, Transform t, Vector3 lean, Vector3 push, float share)
+        {
+            var want = (Vector3.up + lean * .3f + push * .012f + (Terra.Normal(t.position) - Vector3.up) * .5f).normalized;
+            var tilt = Vector3.Cross(t.up, want);
+            float angle = Mathf.Asin(Mathf.Clamp(tilt.magnitude, 0, 1));
+            if (Vector3.Dot(t.up, want) < 0) angle = Mathf.PI - angle;
+            var turn = tilt.sqrMagnitude > 1e-8f ? tilt.normalized * angle : t.forward * .3f;
+
+            float yaw = Vector3.SignedAngle(t.forward.Flat(), Facing.Flat(), Vector3.up) * Mathf.Deg2Rad;
+            float spin = Mathf.Clamp(yaw * 5f, -TurnRate * Mathf.Deg2Rad, TurnRate * Mathf.Deg2Rad);
+            var w = body.angularVelocity;
+            var torque = turn * 150f - new Vector3(w.x, 0, w.z) * 22f + Vector3.up * ((spin - w.y) * 24f);
+            body.AddTorque(torque * (Balance * Strength * share), ForceMode.Acceleration);
+        }
+
+        void Step(float dt, Vector3 velocity, bool trying)
+        {
+            if (!trying) { foreach (var l in Legs) l.Stepping = false; return; }
+            int moving = -1;
+            foreach (var l in Legs) if (l.Stepping) moving = l.Gang;
+
+            // One gang of legs swings at a time, so there is always something to stand on.
+            int next = -1;
+            float worst = Stride * (Drive.sqrMagnitude > .1f || velocity.sqrMagnitude > .3f ? 1f : .45f);
+            foreach (var l in Legs)
+            {
+                if (l.Stepping || !l.Limb.Whole) continue;
+                float off = Maths.FlatDistance(l.Foot, Home(l, velocity));
+                bool torn = (l.Limb.SocketWorld - l.Foot).magnitude > l.Limb.Reach * .98f;
+                if (torn) { Begin(l, velocity); continue; }
+                if (off > worst) { worst = off; next = l.Gang; }
+            }
+            if (moving < 0 && next >= 0)
+                foreach (var l in Legs)
+                    if (l.Gang == next && !l.Stepping && l.Limb.Whole && Maths.FlatDistance(l.Foot, Home(l, velocity)) > Stride * .2f) Begin(l, velocity);
+
+            foreach (var l in Legs)
+            {
+                l.FootVelocity = Vector3.zero;
+                if (!l.Stepping) continue;
+                var before = l.Foot;
+                l.Phase += dt / StepTime;
+                if (l.Phase < .6f) l.To = Home(l, velocity);
+                float s = Mathf.SmoothStep(0, 1, l.Phase);
+                l.Foot = Vector3.Lerp(l.From, l.To, s) + Vector3.up * (Mathf.Sin(Mathf.Clamp01(l.Phase) * Mathf.PI) * StepHeight);
+                l.FootVelocity = (l.Foot - before) / dt;
+                if (l.Phase < 1f) continue;
+                l.Stepping = false;
+                l.Foot = l.To;
+                Footfall(l);
+            }
+        }
+
+        static void Begin(Leg l, Vector3 velocity) { l.Stepping = true; l.Phase = 0; l.From = l.Foot; }
+
+        protected Vector3 Home(Leg l, Vector3 velocity)
+        {
+            var t = Core.transform;
+            var yaw = Quaternion.LookRotation(t.forward.Flat().sqrMagnitude > .01f ? t.forward.Flat() : Facing);
+            var p = t.position + yaw * new Vector3(l.Rest.x, 0, l.Rest.z) + velocity * (StepTime * .9f);
+            p.y = Floor(p);
+            return p;
+        }
+
+        protected virtual void Footfall(Leg l)
+        {
+            if (Terra.IsWet(l.Foot)) Fx.Ripple(l.Foot, .3f + TotalMass * .002f);
+            Sfx.Play(Sound.Step, l.Foot, Mathf.Clamp(TotalMass / 260f, .08f, 1f), Mathf.Clamp(1.9f - TotalMass / 260f, .5f, 1.8f));
+        }
+
+        // Kicks off and goes round in the air about its long side, which needs the least room, to land on its feet.
+        void RollOver(Transform t)
+        {
+            onBack = 0;
+            float air = .5f * Mathf.Sqrt(StandHeight), rise = Floor(t.position) + StandHeight - t.position.y;
+            var along = t.forward.Flat().normalized;
+            var spin = along * (Vector3.SignedAngle(t.up, Vector3.up, along) * Mathf.Deg2Rad / air);
+            var hop = Vector3.up * (rise / air - Physics.gravity.y * air * .5f);
+            foreach (var p in Parts)
+            {
+                if (!p) continue;
+                p.Body.linearVelocity = hop + Vector3.Cross(spin, p.Body.worldCenterOfMass - t.position);
+                p.Body.angularVelocity = spin;
+            }
+            AirborneUntil = Time.time + air;
+            Sfx.Play(Sound.Growl, t.position, .7f, 1.2f);
+            Fx.Dust(t.position, .8f);
+        }
+
+        // Getting up: put every foot back under the body.
+        void Regroup()
+        {
+            foreach (var l in Legs) { l.Stepping = false; l.Foot = Home(l, Vector3.zero); }
+        }
+
+        Vector3 Flail(Transform t, Leg l, bool airborne)
+        {
+            var splay = l.Rest.normalized * (l.Limb.Reach * .75f) + Vector3.up * (l.Limb.Reach * (airborne ? -.15f : .1f));
+            if (!airborne)
+            {
+                float k = Time.time * 7f + l.Gang * 2f + l.Rest.x * 3f;
+                splay += new Vector3(Mathf.Sin(k), Mathf.Cos(k * 1.3f), Mathf.Sin(k * .7f)) * (l.Limb.Reach * .35f);
+            }
+            return t.TransformPoint(l.Limb.Socket + splay);
+        }
+    }
+}
