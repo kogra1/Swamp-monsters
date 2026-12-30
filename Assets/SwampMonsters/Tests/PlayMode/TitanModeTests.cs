@@ -10,12 +10,12 @@ namespace SwampMonsters.Tests
     /// <summary>The town and its giants as a way to play, from the title screen on.</summary>
     public class TitanModeTests : InGame
     {
-        void Pick(string label) { game.Menu.Items.First(i => i.Label == label).Pick(); game.Me.Controls.Scripted = true; }
+        void Go(string level) { Pick("PLAY"); Pick(level); }
 
         IEnumerator Enter(int seed = 11)
         {
             yield return Open(false, seed);
-            Pick("TITAN MODE");
+            Go("THE DROWNED TOWN");
             yield return Simulate(.05f);
         }
 
@@ -27,15 +27,17 @@ namespace SwampMonsters.Tests
         }
 
         [UnityTest]
-        public IEnumerator It_is_on_the_title_screen_right_under_play()
+        public IEnumerator It_is_one_of_the_levels_to_pick_from()
         {
             yield return Open(false);
-            Assert.AreEqual(Level.Swamp, game.Level); Assert.AreEqual("PLAY", game.Menu.Items[0].Label); Assert.AreEqual("TITAN MODE", game.Menu.Items[1].Label);
+            Assert.AreEqual(Level.Swamp, game.Level); Assert.AreEqual("PLAY", game.Menu.Items[0].Label);
+            Pick("PLAY"); Assert.AreEqual(Game.Phase.Title, game.Now); Assert.IsTrue(game.PickingLevel); CollectionAssert.AreEqual(new[] { "THE SWAMP", "THE DROWNED TOWN", "BACK" }, game.Menu.Items.Select(i => i.Label)); Fits("levels");
+            Pick("BACK"); Assert.IsFalse(game.PickingLevel); Assert.AreEqual("PLAY", game.Menu.Items[0].Label);
             yield return Simulate(1f);
-            Pick("TITAN MODE");
+            Go("THE DROWNED TOWN");
             yield return Simulate(.05f);
             Assert.AreEqual(Level.Titans, game.Level); Assert.AreEqual(Level.Titans, SwampWorld.Current.Level); Assert.AreEqual(1, Object.FindObjectsByType<SwampWorld>(FindObjectsSortMode.None).Length);
-            Assert.AreEqual(Game.Phase.Arriving, game.Now); Assert.AreEqual(1, game.WaveNumber); Assert.IsEmpty(Creature.All); Assert.IsNull(game.Menu);
+            Assert.AreEqual(Game.Phase.Fight, game.Now); Assert.AreEqual(1, game.WaveNumber); Assert.IsEmpty(Creature.All); Assert.IsNull(game.Menu);
             var (at, yaw) = SwampWorld.Current.Start;
             Assert.IsTrue(game.Me.Active); Assert.Less(Maths.FlatDistance(game.Me.Position, at), .3f); Assert.AreEqual(0, Mathf.DeltaAngle(yaw, game.Me.Eye.transform.eulerAngles.y), 3f);
         }
@@ -50,7 +52,7 @@ namespace SwampMonsters.Tests
             IEnumerator Playing(Level where) { for (int i = 0; i < 1500 && Band(where) < .2f; i++) { yield return Simulate(1 / 60f); yield return new WaitForSecondsRealtime(.01f); } Assert.GreaterOrEqual(Band(where), .2f, $"{where}: music"); }
             yield return Open(false);
             yield return Playing(Level.Swamp); Assert.AreEqual(0, Band(Level.Titans));
-            Pick("TITAN MODE");
+            Go("THE DROWNED TOWN");
             yield return Playing(Level.Titans); yield return Simulate(3f); Assert.AreEqual(0, Band(Level.Swamp), "the others have packed up");
             yield return Fall("GAWPER");
             Pick("TITLE");
@@ -78,7 +80,7 @@ namespace SwampMonsters.Tests
             Pick("AGAIN"); yield return Simulate(.05f); In(Level.Titans, "again");
             game.Pause(true); Pick("START AGAIN"); yield return Simulate(.05f); In(Level.Titans, "start again"); Assert.IsFalse(game.Paused);
             game.Pause(true); Pick("TITLE"); yield return Simulate(.05f); In(Level.Swamp, "title"); Assert.AreEqual(Game.Phase.Title, game.Now);
-            Pick("PLAY"); yield return Simulate(.05f); In(Level.Swamp, "play"); Assert.IsFalse(game.Wave.Queue.Any(b => b >= Beast.Gawper));
+            Go("THE SWAMP"); yield return Simulate(.05f); In(Level.Swamp, "play"); Assert.IsFalse(game.Wave.Mix.Any(b => b.beast >= Beast.Gawper));
         }
 
         [UnityTest]
@@ -89,30 +91,10 @@ namespace SwampMonsters.Tests
             yield return Fall("BOLTER");
             Assert.AreEqual(777, game.Best);
             Pick("TITLE"); yield return Simulate(.05f);
-            Assert.AreEqual(0, game.Best); Assert.AreEqual((777, 1), game.Record(Level.Titans)); Assert.AreEqual((0, 0), game.Record(Level.Swamp));
-            Pick("PLAY"); yield return Simulate(.05f); game.Score.Bonus(55);
+            Assert.AreEqual(0, game.Best); Assert.AreEqual(777, game.Record(Level.Titans).points); Assert.AreEqual((0, 0), game.Record(Level.Swamp));
+            Go("THE SWAMP"); yield return Simulate(.05f); game.Score.Bonus(55);
             yield return Fall("TICK");
-            Assert.AreEqual((777, 1), game.Record(Level.Titans)); Assert.AreEqual((55, 1), game.Record(Level.Swamp));
-        }
-
-        [UnityTest]
-        public IEnumerator From_one_wave_to_the_next()
-        {
-            yield return Enter();
-            Assert.AreEqual(1, game.Me.Arsenal.Index, "with the sword in hand, which is what it takes");
-            yield return FinishWave();
-            Assert.AreEqual(3, game.Idols.Count);
-            foreach (var i in game.Idols) Assert.AreNotEqual(Level.Swamp, i.Charm.Only, i.Charm.Name);
-            var idol = game.Idols[1];
-            var to = (idol.Top - game.Me.Position).Flat();
-            game.Me.Body.position = idol.Top - to.normalized * 1.8f; game.Me.Body.linearVelocity = Vector3.zero;
-            game.Me.Face(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 12);
-            yield return Simulate(1f);
-            game.Me.Controls.Fire = game.Me.Controls.FireHeld = true;
-            yield return Simulate(.05f);
-            game.Me.Controls.FireHeld = false;
-            yield return Until(() => game.WaveNumber == 2, 6, "wave two");
-            Assert.IsEmpty(game.Idols);
+            Assert.AreEqual(777, game.Record(Level.Titans).points); Assert.AreEqual(55, game.Record(Level.Swamp).points);
         }
 
         [UnityTest]
@@ -122,7 +104,7 @@ namespace SwampMonsters.Tests
             int objects = 0, meshes = 0;
             for (int i = 0; i < 4; i++)
             {
-                Pick("TITAN MODE");
+                Go("THE DROWNED TOWN");
                 yield return Simulate(4f);
                 Creature.Spawn<Gawper>(SwampWorld.Current.Room(new Vector3(14, 0, 8), 2f)); Wire.Throw(game.Me.Eye.transform.position, Vector3.up, game.Me.Body, game.Me.Arsenal.Hand);
                 SwampWorld.Current.Frails[i].Fall(Vector3.right);
@@ -149,7 +131,7 @@ namespace SwampMonsters.Tests
             var rng = new System.Random(seed);
             float yaw = 0, pitch = 0, aimYaw = 0, aimPitch = 0;
             game.Me.MaxHealth = 9999; game.Me.Heal(9999);
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             yield return Until(() => game.Me.Grounded, 3, "feet on the ground");
             var kinds = new[] { Beast.Gawper, Beast.Bolter, Beast.Bulwark, Beast.Steeplejack };
             for (int i = 0; i < kinds.Length; i++) Waves.Arrive(kinds[i], SwampWorld.Current.Room(Quaternion.Euler(0, i * 90 + seed * 30, 0) * Vector3.forward * (kinds[i] == Beast.Steeplejack ? 40 : 18), Waves.Girth(kinds[i])), 0);
@@ -174,6 +156,7 @@ namespace SwampMonsters.Tests
                 if (Chance(1.5)) c.Cast = c.CastHeld = !c.CastHeld;
                 if (Chance(.6)) c.Sprint = !c.Sprint;
                 if (Chance(1.2)) c.Pick = rng.Next(2);
+                if (Chance(.5) && me.Arsenal.Rack != null) me.Arsenal.Swap(rng.Next(2), (Tool)rng.Next(8));
                 if (Chance(.6)) c.Kick = true;
                 if (Chance(.4)) c.Tie = true;
                 if (Chance(.6)) c.Jump = true;
@@ -192,7 +175,7 @@ namespace SwampMonsters.Tests
         {
             yield return Ready();
             yield return Enter();
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             Vector3 Ear() => game.Me.Eye.transform.position;
             var world = SwampWorld.Current;
             foreach (var kind in new[] { Beast.Gawper, Beast.Bolter, Beast.Bulwark, Beast.Steeplejack })
@@ -222,16 +205,16 @@ namespace SwampMonsters.Tests
         {
             yield return Open(false);
             yield return Simulate(.2f);
-            Pick("TITAN MODE");
+            Go("THE DROWNED TOWN");
             game.Score.Bonus(123456);
             yield return Fall("STEEPLEJACK"); Fits("death by the big one");
             Pick("TITLE"); yield return Simulate(.2f); Assert.AreEqual(123456, game.Record(Level.Titans).points); Fits("title with a record");
-            Pick("TITAN MODE"); yield return Simulate(.5f);
+            Go("THE DROWNED TOWN"); yield return Simulate(.5f);
             game.Me.MaxHealth = 160; game.Me.Heal(160);      // as much as there is to be had
             var waves = Enumerable.Range(1, 12).Select(n => Wave.Number(n, new System.Random(n), Level.Titans)).ToList();
             string Longest(IEnumerable<string> all) => all.OrderByDescending(s => Letters.Measure(s, 1)).First();
             game.Hud.Banner(Longest(waves.Select(w => w.Title)), Longest(waves.Select(w => w.Hint)));
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             var big = Waves.Arrive(Beast.Steeplejack, SwampWorld.Current.Room(new Vector3(20, 0, 34), 4f), 200);
             yield return Simulate(.6f);
             Fits("banner and boss"); Assert.IsTrue(big);
@@ -253,7 +236,7 @@ namespace SwampMonsters.Tests
         public IEnumerator The_neck_is_marked_when_it_can_be_seen()
         {
             yield return Enter();
-            game.Wave.Queue.Clear(); game.Me.MaxHealth = 9999; game.Me.Heal(9999);
+            game.Quiet = true; game.Me.MaxHealth = 9999; game.Me.Heal(9999);
             Prey.Current = null;
             var at = SwampWorld.Current.Room(new Vector3(0, 0, -6), 2f);
             foreach (var kind in new[] { Beast.Gawper, Beast.Bulwark })
@@ -276,7 +259,7 @@ namespace SwampMonsters.Tests
         public IEnumerator Nobody_needs_pointing_at_who_stands_right_in_front_of_you()
         {
             yield return Enter();
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             Prey.Current = null;
             var t = (Titan)Wave.Spawn(Beast.Gawper, SwampWorld.Current.Room(new Vector3(0, 0, -6), 2f), 40);
             yield return Simulate(1f);
@@ -295,7 +278,7 @@ namespace SwampMonsters.Tests
         public IEnumerator A_cut_neck_is_a_second_wind_to_whoever_has_the_charm_for_it([Values(false, true)] bool taken)
         {
             yield return Enter();
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             Prey.Current = null;
             if (taken) Charm.All.First(c => c.Name == "SECOND WIND").Take(game.Me);
             var t = (Titan)Wave.Spawn(Beast.Gawper, SwampWorld.Current.Room(new Vector3(0, 0, 40), 2f), 40);
@@ -316,7 +299,7 @@ namespace SwampMonsters.Tests
         {
             yield return Enter();
             var said = new List<string>(); void Note(string n, int p) => said.Add(n);
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             Prey.Current = null;
             var t = (Titan)Wave.Spawn(Beast.Gawper, SwampWorld.Current.Room(new Vector3(0, 0, -6), 2f), 40);
             yield return Simulate(1f);

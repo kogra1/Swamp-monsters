@@ -602,6 +602,27 @@ namespace SwampMonsters.Tests
         }
 
         [UnityTest]
+        public IEnumerator One_press_yanks_you_all_the_way_up_to_it([ValueSource(typeof(TitanBodyTests), nameof(TitanBodyTests.Giants))] Beast kind)
+        {
+            yield return Arm(1, new Vector3(0, 0, -24f));
+            var t = TitanBodyTests.Giant(kind); Prey.Current = null;
+            yield return Simulate(.5f);
+            LookAt(t.Chest.Centre); yield return Simulate(.05f);
+            float far = (t.Chest.Centre - me.Position).magnitude, fastest = 0, took = 0, near = far;
+            me.Controls.Zip = true;                     // and nothing is held down
+            for (int i = 0; i < 150; i++)
+            {
+                yield return Simulate(1 / 60f);
+                if (i == 40) me.Face(170, 20);          // looking away makes no difference
+                fastest = Mathf.Max(fastest, me.Velocity.magnitude); near = Mathf.Min(near, (t.Chest.Centre - me.Position).magnitude);
+                if (took == 0 && i > 5 && !me.Arsenal.Drum.Zipping && !me.Arsenal.Line) took = i / 60f;
+            }
+            Debug.Log($"{kind}: {far:0} m in {took:0.00} s, {fastest:0} m/s at most, got within {near:0.0} m");
+            Assert.Greater(fastest, 24f); Assert.That(took, Is.InRange(.2f, 2.1f)); Assert.Less(near, 2.6f + t.Height * .15f); Assert.IsTrue(me.Alive); Assert.IsTrue(t.Alive);
+            Assert.IsFalse(me.Arsenal.Drum.Zipping);
+        }
+
+        [UnityTest]
         public IEnumerator A_hook_does_not_put_it_off_what_it_is_doing()
         {
             yield return Arm(1, new Vector3(0, 0, 4.4f), 180, true);

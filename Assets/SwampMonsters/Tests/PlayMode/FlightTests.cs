@@ -176,7 +176,7 @@ namespace SwampMonsters.Tests
             Block(new Vector3(0, 12, 14), Vector3.one * 4);
             yield return Arm(0, Vector3.zero);
             yield return Haul(new Vector3(0, 12, 12), .35f);
-            Vector3 Out() { var s = me.Eye.GetComponentsInChildren<Transform>().First(t => t.name == "Spool"); return me.Eye.transform.InverseTransformDirection(s.forward); }
+            Vector3 Out() { var s = me.Eye.GetComponentsInChildren<Transform>().First(t => t.name == "Fishing rod"); return me.Eye.transform.InverseTransformDirection(s.up); }
             var ahead = Out();
             var to = me.Arsenal.Line.Bend - me.Eye.transform.position;
             float yaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;

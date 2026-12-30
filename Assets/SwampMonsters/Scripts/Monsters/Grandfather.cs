@@ -128,7 +128,7 @@ namespace SwampMonsters
 
         protected override void Think(float dt)
         {
-            cooldown -= dt; brood -= dt;
+            cooldown -= dt * Fury.Haste; brood -= dt;
             shaken = Mathf.MoveTowards(shaken, 0, dt * .22f);
             if (Stunned > 0) floored += dt;
             else if (floored > 0)

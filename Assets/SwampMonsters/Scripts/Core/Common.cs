@@ -95,7 +95,7 @@ namespace SwampMonsters
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() => Current = null;
     }
 
-    public enum Source : byte { None, Hammer, Sword, Wire, Kick, Impact, Blast, Sulphur, Stake }
+    public enum Source : byte { None, Hammer, Sword, Wire, Kick, Impact, Blast, Sulphur, Stake, Shot, Spell }
 
     /// <summary>Something striking something. Push is an impulse in N·s.</summary>
     public struct Blow

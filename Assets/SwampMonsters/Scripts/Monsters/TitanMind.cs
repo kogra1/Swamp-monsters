@@ -37,7 +37,9 @@ namespace SwampMonsters
         /// <summary>Whoever it has in its hand.</summary>
         public IHandful Holding => held;
         /// <summary>Big things take longer over everything.</summary>
-        float Slow => Mathf.Sqrt(Height / 11f);
+        float Bulk => Mathf.Sqrt(Height / 11f);
+        /// <summary>And so do those that are no longer all there.</summary>
+        float Slow => Bulk / Mathf.Lerp(.4f, 1f, Vigour);
         /// <summary>From 0 to 1, how far along it is with what it is doing.</summary>
         float Along => Mathf.Clamp01((Time.time - began) / Mathf.Max(.01f, ends - began));
         /// <summary>Up to doing something, on its feet or on its belly.</summary>
@@ -68,7 +70,7 @@ namespace SwampMonsters
             if (Doing is Act.Crouch or Act.Leap) foreach (var a in arms) a.Busy = false;
             LoseRock();
             grabbing = null; stamper = null;
-            cooldown = rest;
+            cooldown = rest / Vigour;
             Begin(Act.Walk, 0);
         }
 
@@ -111,7 +113,7 @@ namespace SwampMonsters
         protected override void Think(float dt)
         {
             Drive = Vector3.zero;
-            cooldown -= dt;
+            cooldown -= dt * Fury.Haste;
             Gape = Mathf.MoveTowards(Gape, held != null ? 1f : Doing is Act.Wind or Act.Reach ? .8f : Slack, dt * 3f);
             if (held != null && held.Holder != this) { held = null; Settle(Patience); }
             if (held != null && (grabbing == null || !grabbing.Holds)) Drop();
@@ -261,7 +263,7 @@ namespace SwampMonsters
             if (!a.Holds) { Settle(1f); return; }
             Stoop(Low(up), dt);
             // It is committed: it follows you a little, and no more.
-            mark = Vector3.MoveTowards(mark, prey.Position, dt * 5f * Slow);
+            mark = Vector3.MoveTowards(mark, prey.Position, dt * 5f * Bulk * Vigour);
             var goal = WristFor(a, mark);
             var arm = a.Limb.SocketWorld;
             a.Goal = arm + Vector3.ClampMagnitude(goal - arm, Frame.UpperArm + Frame.Forearm);
@@ -310,7 +312,7 @@ namespace SwampMonsters
             var who = held;
             Sfx.Play(Sound.Chomp, Lips, 1f, Mathf.Clamp(1.2f - Height * .02f, .6f, 1f));
             Fx.Star(Lips, 1.6f);
-            who.Hurt(Bite, Vector3.zero, Title);
+            who.Hurt(Bite * Vigour, Vector3.zero, Title);
             held = null;
             // Not to its taste.
             if (who.Holder == this) who.Release(face.forward * 9f + Vector3.up * 6f + face.right * Random.Range(-4f, 4f));
@@ -347,7 +349,7 @@ namespace SwampMonsters
             if (!struck && (hand - prey.Position).magnitude < .065f * Frame.U * Frame.Hands + .5f)
             {
                 struck = true;
-                prey.Hurt(Slap, sweep * 13f + Vector3.up * 5f, Title);
+                prey.Hurt(Slap * Vigour, sweep * 13f + Vector3.up * 5f, Title);
                 Fx.Star(prey.Position, 1.2f);
             }
             if (Time.time > ends) Settle(Random.Range(.5f, 1.1f) * Patience);
@@ -386,7 +388,7 @@ namespace SwampMonsters
             if (!struck && (Gap(prey.Position, Core.Centre, Head.Centre) < .11f * Height + .6f || Touches(arms[0]) || Touches(arms[1])))
             {
                 struck = true;
-                prey.Hurt(Dive, Core.Body.linearVelocity.Flat().normalized * 10f + Vector3.up * 5f, Title);
+                prey.Hurt(Dive * Vigour, Core.Body.linearVelocity.Flat().normalized * 10f + Vector3.up * 5f, Title);
                 Fx.Star(prey.Position, 1.4f);
             }
             bool down = Along > .4f && Core.Body.linearVelocity.y < 1f && Core.Centre.y - Terra.At(Position) < .16f * Height;
@@ -461,7 +463,7 @@ namespace SwampMonsters
             for (int i = 0; i < 3 && !Boulder.Open(Rock, way, time, prey.Position); i++) way = Lead(time *= 1.3f);
             var stone = Rock;
             Rock = null;
-            Boulder.Throw(stone, way, Stone, this);
+            Boulder.Throw(stone, way, Stone * Vigour, this);
             Sfx.Play(Sound.Whoosh, from, 1f, .5f);
             perched = 1f;
             Settle(Patience * 1.3f);
@@ -525,7 +527,7 @@ namespace SwampMonsters
             if (Along < 1f) return;
             Blast.Tremor(mark, .34f * Height, Mathf.Clamp(Height / 14f, .7f, 1.6f));
             Feel.ShakeAt(mark, .7f, Height * 2f);
-            if (Maths.FlatDistance(prey.Position, mark) < .055f * Height + .5f && prey.Position.y - Terra.At(prey.Position) < 2f) prey.Hurt(Stamp, dir * 7f + Vector3.up * 5f, Title);
+            if (Maths.FlatDistance(prey.Position, mark) < .055f * Height + .5f && prey.Position.y - Terra.At(prey.Position) < 2f) prey.Hurt(Stamp * Vigour, dir * 7f + Vector3.up * 5f, Title);
             Settle(Random.Range(.7f, 1.2f) * Patience);
         }
 

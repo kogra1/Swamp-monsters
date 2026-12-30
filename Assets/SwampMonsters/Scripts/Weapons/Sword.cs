@@ -7,12 +7,19 @@ namespace SwampMonsters
     /// Cuts along the exact plane it is swung in. What matters is how much there is to cut through: thin legs part, thick
     /// bodies only get notched, and armour stops the blade dead. Hold to slow time and line up the cut.
     /// </summary>
-    public sealed class Sword : Weapon
+    public class Sword : Weapon
     {
-        const float HoldTime = .17f, TapPower = .055f, FocusPower = .17f, TapReach = 3.5f, FocusReach = 4.6f, TapArc = 50f, FocusArc = 64f;
+        protected const float HoldTime = .17f;
+        const float TapPower = .055f, FocusPower = .17f, TapReach = 3.5f, FocusReach = 4.6f, TapArc = 50f, FocusArc = 64f;
         const float Damage = 16f, FocusDamage = 34f, FocusSeconds = 2.6f, RefillSeconds = 7f, SlowTo = .3f;
 
+        public override Tool Kind => Tool.Sword;
+        public override bool Charging => Aiming;
         public override string Title => "SWORD";
+        /// <summary>For other blades: how long a stroke takes, how much it cuts through, and how much it hurts what it does not cut, all next to this one.</summary>
+        protected virtual float Quick => 1f;
+        protected virtual float Edge => 1f;
+        protected virtual float Bite => 1f;
         public override Pose Rest => Motion.Grip(new Vector3(.34f, -.33f, .6f), new Vector3(-.3f, .88f, .36f), new Vector3(-.35f, -.3f, .9f));
         protected override Transform Build(Transform rig) => Models.Sword(rig);
 
@@ -52,7 +59,7 @@ namespace SwampMonsters
             var s = new Swing
             {
                 Eye = Me.Eye.transform.position, Along = Across(degrees), Arc = strong ? FocusArc : TapArc,
-                Reach = (strong ? FocusReach : TapReach) * Perks.Now.BladeReach, Power = (strong ? FocusPower : TapPower) * Perks.Now.BladePower,
+                Reach = (strong ? FocusReach : TapReach) * Perks.Now.BladeReach, Power = (strong ? FocusPower : TapPower) * Edge * Perks.Now.BladePower,
             };
             s.Aim = Guide(s.Eye, Me.Aim, s.Along, s.Reach);
             return s;
@@ -75,20 +82,35 @@ namespace SwampMonsters
         readonly List<Target> seen = new(), targets = new(), marked = new();
         static readonly List<Vector3> outline = new();
 
-        float held, queued = -9;
+        protected float held;
+        float queued = -9;
         /// <summary>The angle the blade settles at by itself, and how far the player has turned it from there.</summary>
         float lean, nudge;
-        bool down, backhand = true;
+        protected bool down;
+        bool backhand = true;
         Vector2 swipe;
+
+        /// <summary>Keeps up with the view and with the button.</summary>
+        protected void Watch(Controls c)
+        {
+            swipe = Vector2.Lerp(swipe, c.Look / Mathf.Max(1e-4f, Real.Delta), Maths.Damp(16f, Real.Delta));
+            if (Real.Time >= nextLook) Judge();
+            if (c.Fire) queued = Real.Time;
+        }
+
+        /// <summary>Whether a stroke has been begun and not yet let go. Between strokes the meter fills.</summary>
+        protected bool Pressed()
+        {
+            if (!down && !Busy && Real.Time - queued < .25f) { down = true; held = 0; nudge = 0; queued = -9; }
+            if (!down) Meter = Mathf.Min(1, Meter + Real.Delta / RefillSeconds);
+            return down;
+        }
 
         public override void Tick(Controls c, float dt)
         {
             float real = Real.Delta;
-            swipe = Vector2.Lerp(swipe, c.Look / Mathf.Max(1e-4f, real), Maths.Damp(16f, real));
-            if (Real.Time >= nextLook) Judge();
-            if (c.Fire) queued = Real.Time;
-            if (!down && !Busy && Real.Time - queued < .25f) { down = true; held = 0; nudge = 0; queued = -9; }
-            if (!down) { Meter = Mathf.Min(1, Meter + real / RefillSeconds); return; }
+            Watch(c);
+            if (!Pressed()) return;
 
             held += real;
             if (!Aiming && c.FireHeld && held > HoldTime && Meter > .08f) { Aiming = true; Angle = lean = Thinnest(out float best, out _) ? best : 0; Sfx.Play(Sound.Whoosh, Me.Position, .4f, .4f); }
@@ -115,7 +137,7 @@ namespace SwampMonsters
         void StopAiming() { Aiming = false; Feel.Focus = 1f; Arms.Guide.Clear(); }
         public override void Cancel() { down = false; queued = -9; StopAiming(); }
 
-        public Pose Hold() => !down ? Rest : Aiming
+        public override Pose Hold() => !down ? Rest : Aiming
             ? Motion.Grip(new Vector3(.3f, -.1f, .5f) + new Vector3(Mathf.Sin(Real.Time * 31f), Mathf.Cos(Real.Time * 27f), 0) * .002f, new Vector3(.5f, .75f, -.15f), new Vector3(-.4f, .2f, .9f))
             : Motion.Mix(Rest, Motion.Grip(new Vector3(.42f, -.2f, .5f), new Vector3(.35f, .9f, .1f), new Vector3(-.4f, 0, .9f)), .6f);
 
@@ -233,7 +255,10 @@ namespace SwampMonsters
 
         // ---- the cut ----
 
-        void Slash(bool strong)
+        /// <summary>A stroke with everything behind it, there and then, at whatever happens to be in the way.</summary>
+        protected void Sweep(float degrees) { marked.Clear(); Strike(degrees, true); }
+
+        protected void Slash(bool strong)
         {
             // What was outlined, or what the dot in the middle promised, is what is going to be cut.
             if (!strong && Sight != Look.Cuts) Judge();
@@ -248,7 +273,7 @@ namespace SwampMonsters
             var middle = Motion.Grip(hub + Vector3.forward * .2f, Vector3.forward + d * .1f, d);
             var after = Motion.Grip(hub + d * .4f, d * .95f + Vector3.forward * .25f, d - Vector3.forward);
             Sfx.Play(Sound.Whoosh, Me.Position, strong ? 1f : .65f, strong ? 1.1f : Random.Range(1.35f, 1.6f));
-            Motion.Start().To(before, .055f, Ease.Out).To(middle, .05f, Ease.In, () => Strike(degrees, strong)).To(after, .07f, Ease.Out).To(Rest, strong ? .28f : .16f);
+            Motion.Start().To(before, .055f * Quick, Ease.Out).To(middle, .05f * Quick, Ease.In, () => Strike(degrees, strong)).To(after, .07f * Quick, Ease.Out).To(Rest, (strong ? .28f : .16f) * Quick);
         }
 
         void Strike(float degrees, bool strong)
@@ -279,7 +304,7 @@ namespace SwampMonsters
                     c.Flash(.6f);
                     break;                               // the blade goes no further
                 }
-                float damage = strong ? FocusDamage : Damage;
+                float damage = (strong ? FocusDamage : Damage) * Bite;
                 // The blow that finishes a monster goes right through it.
                 bool finisher = owner && c == owner.Core && owner.Vitality <= damage;
                 var normal = c.transform.TransformDirection(t.Normal);

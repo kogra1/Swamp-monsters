@@ -52,6 +52,9 @@ namespace SwampMonsters
             Eye.Add(Core, new Vector3(0, .08f, .62f), new Vector3(0, 0, 1), .52f);
         }
 
+        float pace = 1f;
+        protected override void Hurry(float times) => pace = times;
+
         protected override void Think(float dt)
         {
             var body = Core.Body;
@@ -64,11 +67,11 @@ namespace SwampMonsters
             {
                 var to = prey.Position - Core.Centre;
                 float dist = to.magnitude;
-                want = to.Flat().normalized * Drift + Vector3.Cross(Vector3.up, to.Flat().normalized) * (Mathf.Sin(Time.time * .7f + seed) * 1.6f);
+                want = to.Flat().normalized * (Drift * pace) + Vector3.Cross(Vector3.up, to.Flat().normalized) * (Mathf.Sin(Time.time * .7f + seed) * 1.6f);
                 if (dist < 5f) level -= height - 1.5f;
                 level = Mathf.Max(level, prey.Position.y + (dist < 5f ? .2f : .8f));      // up a tree is no place to hide from it
                 // With a platform over its head it has to go out from under it first.
-                if (level > Core.Centre.y + .5f && Physics.SphereCast(Core.Centre, .5f, Vector3.up, out _, 1.3f, Layers.Scenery, QueryTriggerInteraction.Ignore)) want = -to.Flat().normalized * Drift;
+                if (level > Core.Centre.y + .5f && Physics.SphereCast(Core.Centre, .5f, Vector3.up, out _, 1.3f, Layers.Scenery, QueryTriggerInteraction.Ignore)) want = -to.Flat().normalized * (Drift * pace);
                 if (swelling < 0 && dist < 2.7f && InControl) { swelling = 0; Sfx.Play(Sound.Hiss, Position, 1f, 1.5f); }
                 var look = Quaternion.LookRotation(to.Flat() + Vector3.up * (to.y * .5f)) * Quaternion.Inverse(Core.transform.rotation);
                 look.ToAngleAxis(out float a, out var axis);

@@ -63,6 +63,8 @@ namespace SwampMonsters
         public override bool InControl => base.InControl && Standing;
         protected override float MaxStrength => CanStand ? 1f : .4f;
 
+        protected override void Hurry(float times) { WalkSpeed *= times; Accel *= times; StepTime /= times; }
+
         bool wasLimp;
         /// <summary>Standing on a platform rather than on the land.</summary>
         protected bool aloft;

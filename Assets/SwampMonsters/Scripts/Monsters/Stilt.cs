@@ -62,7 +62,7 @@ namespace SwampMonsters
 
         protected override void Think(float dt)
         {
-            cooldown -= dt;
+            cooldown -= dt * Fury.Haste;
             var prey = Target;
             var here = Position;
             Drive = Vector3.zero;

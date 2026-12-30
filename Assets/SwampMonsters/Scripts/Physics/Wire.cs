@@ -32,6 +32,9 @@ namespace SwampMonsters
         const float HandForce = 2300f, WinchForce = 3800f, ReelSpeed = 8.5f, WinchSpeed = 7f;
         // Hauling the player: how fast, how fast with gas, how quickly it gets there, and what the wire can hold in a swing.
         const float HaulSpeed = 16f, GasSpeed = 23f, HaulPickUp = 46f, HaulForce = 7000f;
+        // Being yanked in: nothing gentle about it. It slows down just enough at the end not to go splat.
+        const float ZipPickUp = 170f, ZipForce = 18000f, ZipEase = 7f;
+        public const float ZipSpeed = 36f;
         /// <summary>Anything heavier than this is something you are pulled to, unless your feet are on the ground.</summary>
         const float HeavyMass = 240f;
         /// <summary>A swing is kept this far off the ground.</summary>
@@ -51,6 +54,8 @@ namespace SwampMonsters
         public bool Reeling;
         /// <summary>While it hauls the player: 1 winds in at full speed, 0 only holds on, which makes it a swing.</summary>
         public float Winding = 1f;
+        /// <summary>Yanking the player all the way in, whatever they weigh against what is on the hook.</summary>
+        public bool Zipping;
         /// <summary>Whether the gas is helping.</summary>
         public bool Boosted;
         public float Tension { get; private set; }
@@ -65,7 +70,9 @@ namespace SwampMonsters
         public bool Grapple => Latched && (!Hook.On || Hook.On.Body.isKinematic || Huge(Hook.On));
         static bool Huge(Chunk c) => c.Owner && c.Owner.Giant;
         /// <summary>True while it is the player who is being pulled along, and not the catch.</summary>
-        public bool Hauling => Reeling && Latched && Tail.Hold == Hold.Hand && (Grapple || (Heavy && Player.Current && !Player.Current.Grounded));
+        public bool Hauling => Reeling && Latched && Tail.Hold == Hold.Hand && (Grapple || (Heavy && (Zipping || (Player.Current && !Player.Current.Grounded))));
+        /// <summary>Whether what it is in would hold somebody being yanked to it.</summary>
+        public bool Holds => Grapple || Heavy;
         bool Heavy => Hook.On && (Hook.On.Owner ? Hook.On.Owner.TotalMass : Hook.On.Body.mass) > HeavyMass;
         // On its way out, with the other end in the hand.
         bool Shot => Hook.Hold == Hold.Flying && Tail.Hold == Hold.Hand;
@@ -87,7 +94,7 @@ namespace SwampMonsters
         readonly List<Chunk> chunks = new();
         static readonly Collider[] near = new Collider[128];
 
-        Func<Vector3> hand;
+        Func<Vector3> hand, tip;
         Rigidbody holder;
         float overstretched, hauled, leashed, tiedAt, twang, strained;
         readonly Knot knot = new();
@@ -101,10 +108,12 @@ namespace SwampMonsters
         /// <summary>Raised when a flying end hits something.</summary>
         public event Action<Wire, bool> Stuck;
 
-        public static Wire Throw(Vector3 from, Vector3 direction, Rigidbody holder, Func<Vector3> hand)
+        /// <param name="hand">Where it is held, which is what it pulls on.</param>
+        /// <param name="tip">Where it is seen to come from: the end of the rod.</param>
+        public static Wire Throw(Vector3 from, Vector3 direction, Rigidbody holder, Func<Vector3> hand, Func<Vector3> tip = null)
         {
             var w = new GameObject("Wire").AddComponent<Wire>();
-            w.hand = hand; w.holder = holder;
+            w.hand = hand; w.tip = tip ?? hand; w.holder = holder;
             w.Hook = new End { Hold = Hold.Flying, Local = from, Velocity = direction * ThrowSpeed };
             w.Bend = from;
             w.Tail = new End { Hold = Hold.Hand, Local = hand() };
@@ -277,9 +286,11 @@ namespace SwampMonsters
             float want = (Boosted ? GasSpeed : HaulSpeed) * Winding * Perks.Now.Reel;
             // A swing that would go through the ground is taken in until it does not.
             want = Mathf.Max(want, Mathf.Min(12f, (Terra.At(me) + Clearance - (Bend.y - free)) * 4f));
+            if (Zipping) want = Mathf.Min(ZipSpeed * Perks.Now.Reel, 11f + path * ZipEase);
             if (path < Arrived) want = 0;
             var on = Hook.On && !Hook.On.Body.isKinematic ? Hook.On.Body.GetPointVelocity(Hook.World) : Vector3.zero;
-            float reel = Mathf.Clamp(want, 0, Mathf.Max(0, Vector3.Dot(holder.linearVelocity - on, way)) + HaulPickUp * dt);
+            float reel = Mathf.Clamp(want, 0, Mathf.Max(0, Vector3.Dot(holder.linearVelocity - on, way)) + (Zipping ? ZipPickUp : HaulPickUp) * dt);
+            float hold = Zipping ? ZipForce : HaulForce;
 
             // It takes in what hangs loose, holds that length, and slips when it is asked to hold too much.
             rest = Mathf.Max(Mathf.Min(rest, path + (reel > 0 ? 0 : Loose)), Mathf.Max(path - Clutch, Arrived));
@@ -290,8 +301,8 @@ namespace SwampMonsters
             int np = 0;
             AddPoint(holder, holder.worldCenterOfMass, way, ref np, true);
             var pull = ((span.Corners.Count > 0 ? span.Corners[0] : me) - Hook.World).normalized;
-            if (Hook.On && Huge(Hook.On)) Lean(Hook.On, pull, ref np); else if (Hook.On) Load(Hook.On, Hook.World, pull, HaulForce, ref np);
-            Tension = Pulley.Solve(bodies, rigid.Count, points, np, path - rest, reel, dt, HaulForce);
+            if (Hook.On && Huge(Hook.On)) Lean(Hook.On, pull, ref np); else if (Hook.On) Load(Hook.On, Hook.World, pull, hold, ref np);
+            Tension = Pulley.Solve(bodies, rigid.Count, points, np, path - rest, reel, dt, hold);
             Apply();
             if (Tension > 1f && Player.Current && holder == Player.Current.Body) { Player.Current.WireLoad = Tension; Carry(way, dt); }
             solver.Lay(Hook.World, span.Corners, hand());
@@ -532,11 +543,17 @@ namespace SwampMonsters
             float t = Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime);
             if (shownCount == 0) { Array.Copy(solver.Points, shown, n); shownCount = n; }
             bool shot = Shot && !ending;
-            if ((spanning || shot) && !ending) Span.Spread(Hook.World, span.Corners, hand(), shown, n);       // tight as a bowstring, and never a frame behind
+            if ((spanning || shot) && !ending) Span.Spread(Hook.World, span.Corners, tip(), shown, n);       // tight as a bowstring, and never a frame behind
             else for (int i = 0; i < n; i++) shown[i] = i < shownCount ? Vector3.Lerp(shown[i], solver.Points[i], Mathf.Max(t, Maths.Damp(40f, Time.deltaTime))) : solver.Points[i];
             shownCount = n;
+            // A hanging wire is worked out from the hand. What is seen of it bends over to the end of the rod.
+            if (!ending && !spanning && !shot && Tail.Hold == Hold.Hand)
+            {
+                var off = tip() - hand();
+                for (int i = n / 2; i < n; i++) shown[i] = solver.Points[i] + off * Mathf.SmoothStep(0, 1, (i - n / 2f) / (n - 1 - n / 2f));
+            }
             if (Hook.Hold == Hold.Stuck && !ending) shown[0] = Hook.World;
-            if (!ending) shown[n - 1] = Tail.Hold == Hold.Hand ? hand() : Tail.Hold == Hold.Stuck ? Tail.World : shown[n - 1];
+            if (!ending) shown[n - 1] = Tail.Hold == Hold.Hand ? tip() : Tail.Hold == Hold.Stuck ? Tail.World : shown[n - 1];
 
             twang = Mathf.Lerp(twang, Strain, Maths.Damp(12f, Time.deltaTime));
             Color32 a = Color32.Lerp(Paint.Hex(0xE4DCC2), Paint.Hex(0xFFD23A, .5f), twang * 1.6f), b = Color32.Lerp(Paint.Hex(0x8E8798), Paint.Hex(0xFF5A2A, .7f), twang * 1.3f);

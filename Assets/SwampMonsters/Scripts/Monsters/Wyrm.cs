@@ -28,6 +28,8 @@ namespace SwampMonsters
         float actEnds, cooldown, phase, side = 1;
         bool bit;
         Vector3 heading = Vector3.forward;
+        float pace = 1f;
+        protected override void Hurry(float times) => pace = times;
 
         static float Girth(int i, int n) => i == 0 ? .34f : Mathf.Lerp(.33f, .13f, Mathf.Pow(i / (n - 1f), 1.6f));
 
@@ -78,9 +80,9 @@ namespace SwampMonsters
         {
             var links = Chain;
             if (links.Count == 0) return;
-            cooldown -= dt;
+            cooldown -= dt * Fury.Haste;
             phase += dt * (act == Act.Slither ? 5.5f : 2f);
-            float quick = Mathf.Lerp(1.35f, 1f, Mathf.Clamp01((links.Count - 3) / 5f)), speed = 4.4f * quick * Strength;   // short ones are livelier
+            float quick = Mathf.Lerp(1.35f, 1f, Mathf.Clamp01((links.Count - 3) / 5f)), speed = 4.4f * pace * quick * Strength;   // short ones are livelier
             var prey = Target;
             var want = heading;
             float dist = 99f, rear = 0;
@@ -200,6 +202,7 @@ namespace SwampMonsters
             core.Role = Role.Core;
             var w = Found<Wyrm>(piece, core, VitalityPerLink * piece.Count);
             w.chain.AddRange(piece);
+            w.pace = Fury.Pace;
             w.heading = core.transform.forward.Flat().normalized;
             w.cooldown = Random.Range(1f, 2f); w.side = Random.value < .5f ? -1 : 1; w.phase = Random.value * 9f;
             w.GetUpTime = .5f;

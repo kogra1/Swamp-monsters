@@ -309,7 +309,8 @@ namespace SwampMonsters.Tests
         {
             Prey.Current = prey; int count = all.Count;
             var nearest = Enumerable.Repeat(999f, count).ToArray(); var from = all.Select(c => Maths.FlatDistance(c.Position, prey.At)).ToArray();
-            float enough = .75f * all[0].Height, seconds = walk / all[0].Pace, took = 0; int down = 0;
+            // On its belly something that size takes its time to turn round.
+            float enough = .75f * all[0].Height, seconds = walk / all[0].Pace + (crawling ? 25f : 0), took = 0; int down = 0;
             for (; took < seconds && nearest.Any(d => d > enough); took += .5f)
                 yield return Simulate(.5f, () => { for (int i = 0; i < count; i++) if (all[i] && all[i].Core) { nearest[i] = Mathf.Min(nearest[i], Maths.FlatDistance(all[i].Position, prey.At)); if (nearest[i] > enough && took > 0 && all[i].Prone) down++; } });
             Debug.Log($"{kind}: from {string.Join(", ", from.Select(d => d.ToString("0")))} m to {string.Join(", ", nearest.Select(d => d.ToString("0.0")))} m in {took:0} s");

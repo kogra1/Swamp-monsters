@@ -110,5 +110,41 @@ namespace SwampMonsters.Tests
                 Assert.IsTrue(!me.Holder || me.Holder.Holding != null, $"{what}: nobody is left hanging");
             }
         }
+
+        [UnityTest]
+        public IEnumerator Every_limb_it_loses_makes_it_slower_and_weaker([ValueSource(typeof(TitanBodyTests), nameof(TitanBodyTests.Giants))] Beast kind)
+        {
+            Prey.Current = prey; prey.At = new Vector3(0, .9f, 80f);
+            var t = TitanBodyTests.Giant(kind);
+            yield return Simulate(.5f);
+            float vigour = t.Vigour, pace = t.Pace; Assert.AreEqual(1f, vigour);
+            foreach (var next in new System.Func<Chunk>[] { () => t.ArmOn(1).Palm, () => t.ArmOn(1).Limb.Upper, () => t.LegOn(1).Limb.Upper, () => t.LegOn(-1).Limb.Upper })
+            {
+                TitanBodyTests.Sever(next());
+                yield return Simulate(.1f);
+                Assert.Less(t.Vigour, vigour); Assert.Less(t.Pace, pace);
+                (vigour, pace) = (t.Vigour, t.Pace);
+            }
+            Assert.Greater(pace, .1f, "but it does not give up");
+        }
+
+        /// <summary>Somebody runs round and round one that lies on its belly. It must not be able to keep up.</summary>
+        [UnityTest]
+        public IEnumerator On_its_belly_it_cannot_follow_somebody_running_round_it([ValueSource(typeof(TitanBodyTests), nameof(TitanBodyTests.Giants))] Beast kind, [Values(1, 2)] int legs)
+        {
+            float h = Physique.Of(kind).Height;
+            Prey.Current = prey; prey.At = new Vector3(0, .9f, h);
+            var t = TitanBodyTests.Giant(kind);
+            yield return Simulate(.5f);
+            TitanBodyTests.Sever(t.LegOn(1).Limb.Upper); if (legs == 2) TitanBodyTests.Sever(t.LegOn(-1).Limb.Upper);
+            yield return Simulate(4f);
+            // Straight behind it all of a sudden.
+            Vector3 Lies() => t.Core.transform.up.Flat().normalized;
+            Vector3 was = Lies(), last = was; float turned = 0, fastest = 0;
+            prey.At = t.Position.Flat() - was * h + Vector3.up * .9f;
+            for (int i = 0; i < 12; i++) { yield return Simulate(.25f); float step = Vector3.Angle(last, Lies()); turned += step; fastest = Mathf.Max(fastest, step * 4f); last = Lies(); }
+            Debug.Log($"{kind} without {legs}: {turned / 3f:0} degrees a second, {fastest:0} at most, vigour {t.Vigour:0.00}");
+            Assert.Less(turned / 3f, 45f, "nothing that size spins round on its belly"); Assert.Greater(turned, 4f, "but it does try");
+        }
     }
 }

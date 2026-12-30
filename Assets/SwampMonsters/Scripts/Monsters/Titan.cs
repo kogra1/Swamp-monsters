@@ -54,7 +54,27 @@ namespace SwampMonsters
         public Physique Frame { get; private set; }
         public float Height => Frame.Height;
         /// <summary>How fast it gets along, on its feet or hand over hand.</summary>
-        public float Pace => !Prone ? WalkSpeed : WorkingArms == 2 ? CrawlSpeed : CrawlSpeed * .55f;
+        public float Pace => (!Prone ? WalkSpeed : WorkingArms == 2 ? CrawlSpeed : CrawlSpeed * .55f) * Vigour;
+
+        /// <summary>What losing a hand, a whole arm and a leg takes out of it, and what is always left.</summary>
+        const float HandCost = .08f, ArmCost = .17f, LegCost = .2f, LeastVigour = .35f;
+        /// <summary>1 for one that is all there. It walks, turns, strikes and hurts less with everything it loses.</summary>
+        public float Vigour { get; private set; } = 1f;
+        /// <summary>Degrees a second it can turn at while it lies on its belly, as a share of what it does on its feet.</summary>
+        const float CrawlTurn = .4f, LeastCrawlTurn = 12f;
+        /// <summary>Degrees a second it turns its head at, on its belly.</summary>
+        const float ProneLook = 75f;
+        float nimble;
+        Vector3 heading, looking;
+
+        void Weaken()
+        {
+            float left = 1f;
+            foreach (var a in arms) left -= !a.Reaches ? ArmCost : !a.Holds ? HandCost : 0;
+            foreach (var l in Legs) if (!l.Able) left -= LegCost;
+            Vigour = Mathf.Max(LeastVigour, left);
+            TurnRate = nimble * Vigour;
+        }
         public Chunk Chest { get; private set; }
         public Chunk Neck { get; private set; }
         public Chunk Head { get; private set; }
@@ -126,6 +146,7 @@ namespace SwampMonsters
             StepHeight = .075f * h; Stride = .1f * h; Girth = .13f * h; Lead = .36f * h; Brake = 16f; LegPower = 170f; LegHertz = 4.5f; Accel = 6f; Balance = 2f; GetUpTime = 2f;
             Vitality = MaxVitality = 340f * big;
             Temper();
+            nimble = TurnRate;
             livesAtFirst = Lives;
             round = Random.value < .5f ? -1f : 1f;
             Facing = turn * Vector3.forward;
@@ -204,6 +225,7 @@ namespace SwampMonsters
         {
             if (Alive && Core)
             {
+                Weaken();
                 // Getting up takes something this size a while.
                 var t = Core.transform;
                 float dt = Time.fixedDeltaTime;
@@ -220,7 +242,7 @@ namespace SwampMonsters
             if (!Alive) return;
             Tell();
             Recover(Time.fixedDeltaTime);
-            if (Prone) Crawl(Time.fixedDeltaTime);
+            if (Prone) Crawl(Time.fixedDeltaTime); else heading = Vector3.zero;
             Pose();
             Wade();
             Rustle();
@@ -325,6 +347,9 @@ namespace SwampMonsters
                 var forward = Chest.transform.forward;
                 var to = Gaze - Head.Centre;
                 var look = Vector3.RotateTowards(forward, to.sqrMagnitude > .01f ? to.normalized : forward, (Prone ? 95f : 70f) * Mathf.Deg2Rad, 0);
+                // On its belly its head is slow to come round, and that is your chance to get behind it.
+                looking = Prone && looking != Vector3.zero ? Vector3.RotateTowards(looking, look, ProneLook * Vigour * Mathf.Deg2Rad * Time.fixedDeltaTime, 0) : look;
+                look = Vector3.RotateTowards(forward, looking, 95f * Mathf.Deg2Rad, 0);
                 skull.Muscle(limp ? .4f : 5f * firm, 2f);
                 skull.Aim(Quaternion.LookRotation(look, Chest.transform.up), Neck.transform.rotation);
                 if (Mine(Jaw))
@@ -408,7 +433,12 @@ namespace SwampMonsters
             var body = Core.Body;
             var t = Core.transform;
             float s = Strength / MaxStrength, u = Frame.U;
-            var ahead = (Drive.sqrMagnitude > .1f ? Drive : Facing).Flat().normalized;
+            // It drags itself round a little at a time. Nothing that size spins about on its belly.
+            if (heading == Vector3.zero) heading = Ahead;
+            heading = Vector3.RotateTowards(heading, (Drive.sqrMagnitude > .1f ? Drive : Facing).Flat().normalized, Mathf.Max(LeastCrawlTurn, nimble * CrawlTurn) * Vigour * Mathf.Deg2Rad * dt, 0);
+            var ahead = heading = heading.Flat().normalized;
+            // And it only gets along the way it is lying. Until that is more or less the right way it hardly moves, or it would go round you in circles.
+            var along = ahead * (Drive.magnitude * Mathf.Lerp(.1f, 1f, Mathf.InverseLerp(.5f, .95f, Vector3.Dot(Drive.normalized, ahead))));
 
             // Belly down, looking the way it wants to go. It goes over on the ground, so it takes its time.
             var want = Quaternion.LookRotation(Vector3.down + ahead * .12f, ahead);
@@ -448,7 +478,7 @@ namespace SwampMonsters
             if (!down || pulling == 0) return;
             // It pulls itself up a bank, and not into it.
             var bank = Quaternion.FromToRotation(Vector3.up, Terra.Normal(t.position) + Terra.Normal(t.position + ahead * (.25f * Height)));
-            body.AddForce(bank * Vector3.ClampMagnitude((Drive - body.linearVelocity.Flat()) * 11f, 24f) * (TotalMass * s));
+            body.AddForce(bank * Vector3.ClampMagnitude((along - body.linearVelocity.Flat()) * 11f, 24f) * (TotalMass * s));
         }
 
         // ---- being hurt ----

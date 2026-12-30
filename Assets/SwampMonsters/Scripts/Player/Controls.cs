@@ -14,13 +14,15 @@ namespace SwampMonsters
         public bool Fire, FireHeld, FireUp;
         /// <summary>The wire: its button going down, and being held. Tie throws the other end.</summary>
         public bool Cast, CastHeld, Tie;
+        /// <summary>Be pulled to the hook at once and all the way, wherever you look.</summary>
+        public bool Zip;
         /// <summary>Weapon asked for directly, or -1.</summary>
         public int Pick = -1;
         public int Cycle;
         public bool Scripted;
 
         readonly InputActionMap map = new("Swamp");
-        readonly InputAction move, look, stick, sprint, jump, dash, kick, pause, fire, cast, tie, one, two, wheel, next;
+        readonly InputAction move, look, stick, sprint, jump, dash, kick, pause, fire, cast, tie, zip, one, two, wheel, next;
 
         public Controls()
         {
@@ -39,6 +41,8 @@ namespace SwampMonsters
             fire = Button("Fire", "<Mouse>/leftButton", "<Gamepad>/rightTrigger");
             cast = Button("Wire", "<Mouse>/rightButton", "<Gamepad>/leftTrigger");
             tie = Button("Tie", "<Keyboard>/e", "<Gamepad>/buttonWest");
+            zip = Button("Zip", "<Keyboard>/r", "<Gamepad>/buttonNorth");
+            zip.AddBinding("<Mouse>/middleButton");
             one = Button("One", "<Keyboard>/1", "<Gamepad>/dpad/left");
             two = Button("Two", "<Keyboard>/2", "<Gamepad>/dpad/up");
             next = Button("Next", "<Keyboard>/q", "<Gamepad>/rightShoulder");
@@ -69,6 +73,7 @@ namespace SwampMonsters
             Kick = kick.WasPressedThisFrame();
             Cast = cast.WasPressedThisFrame();
             Tie = tie.WasPressedThisFrame();
+            Zip = zip.WasPressedThisFrame();
             Pause = pause.WasPressedThisFrame();
             Fire = fire.WasPressedThisFrame();
             FireUp = fire.WasReleasedThisFrame();
@@ -80,7 +85,7 @@ namespace SwampMonsters
         /// <summary>Presses last one frame, whoever made them.</summary>
         public void EndFrame()
         {
-            Fire = FireUp = Kick = Cast = Tie = Pause = false;
+            Fire = FireUp = Kick = Cast = Tie = Zip = Pause = false;
             Pick = -1; Cycle = 0;
         }
 
@@ -88,7 +93,7 @@ namespace SwampMonsters
         public void Clear()
         {
             Move = Look = default;
-            Sprint = Jump = Dash = Kick = Pause = Fire = FireHeld = FireUp = Cast = CastHeld = Tie = false;
+            Sprint = Jump = Dash = Kick = Pause = Fire = FireHeld = FireUp = Cast = CastHeld = Tie = Zip = false;
             Pick = -1; Cycle = 0;
         }
     }

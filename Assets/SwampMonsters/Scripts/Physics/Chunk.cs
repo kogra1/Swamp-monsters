@@ -224,7 +224,7 @@ namespace SwampMonsters
         public void Hit(in Blow blow)
         {
             if (Health <= 0) return;
-            float damage = blow.Damage * (blow.By is Source.Hammer or Source.Impact or Source.Blast or Source.Kick ? Made.Brittleness : Made.Hard ? .1f : 1f);
+            float damage = blow.Damage * (blow.By is Source.Hammer or Source.Impact or Source.Blast or Source.Kick ? Made.Brittleness : !Made.Hard ? 1f : blow.By is Source.Shot or Source.Spell ? .5f : .1f);
             Health -= damage;
             if (Owner || blow.By != Source.Impact) Flash();      // stones do not flinch when they land
             if (blow.Push != 0 && !Body.isKinematic) Body.AddForceAtPosition(blow.Direction * blow.Push, blow.Point, ForceMode.Impulse);

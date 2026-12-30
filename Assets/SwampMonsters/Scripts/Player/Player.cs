@@ -36,6 +36,8 @@ namespace SwampMonsters
         [NonSerialized] public float WireLoad;
         /// <summary>True while the wire is pulling the player along, and not something to the player.</summary>
         public bool Hauled { get; private set; }
+        /// <summary>How many times as fast as usual, for as long as somebody says so.</summary>
+        [NonSerialized] public float Hurry = 1f;
         /// <summary>False on menus: the body stands still and ignores input.</summary>
         public bool Active;
 
@@ -171,11 +173,27 @@ namespace SwampMonsters
             Sfx.Play(Sound.Whoosh, Position, .6f, 1.5f);
         }
 
+        /// <summary>Off in one direction, through everybody who is in the way. Nobody gets through a giant.</summary>
+        public void Lunge(Vector3 way, float speed, float seconds)
+        {
+            if (Holder || !Active) return;
+            if (Arsenal.Line is { Hauling: true }) Arsenal.Drum.LetGo();
+            dashWay = way;
+            dashPace = Mathf.Max(speed, FlatSpeed);
+            dashUntil = Time.time + seconds;
+            safeUntil = Mathf.Max(safeUntil, dashUntil + .15f);
+            foreach (var c in Creature.All) if (c.Giant && Maths.FlatDistance(c.Position, Position) < 14f) return;
+            throughUntil = dashUntil;
+            Body.excludeLayers = Layers.MonsterMask;
+        }
+        float throughUntil;
+
         void FixedUpdate()
         {
             float dt = Time.fixedDeltaTime, load = WireLoad;
             WireLoad = 0;
             if (inHand) { Carried(dt); return; }
+            if (throughUntil > 0 && Time.time > throughUntil) { throughUntil = 0; Body.excludeLayers = 0; }
             CheckGround();
             var v = Body.linearVelocity;
             var flat = v.Flat() - ride;
@@ -187,9 +205,10 @@ namespace SwampMonsters
             if (Mounting || (Hauled && Mount())) { Hauled = false; GoOnto(wish, dt); return; }
             if (Gas.Step(Controls.Sprint, Grounded, Hauled, dt)) Light();
             bool wet = Position.y - Height * .5f < Terra.WaterLevel - .12f;
-            float speed = (Controls.Sprint ? Run : Walk) * Perks.Now.Speed * (wet ? .64f : 1f);
+            float speed = (Controls.Sprint ? Run : Walk) * Perks.Now.Speed * Hurry * (wet ? .64f : 1f);
 
-            if (Dashing) Body.AddForce(Vector3.ClampMagnitude(dashWay * dashPace - flat, 500f * dt), ForceMode.VelocityChange);
+            if (Hauled && Arsenal.Drum.Zipping) { }       // no steering: you are on your way
+            else if (Dashing) Body.AddForce(Vector3.ClampMagnitude(dashWay * dashPace - flat, 500f * dt), ForceMode.VelocityChange);
             else
             {
                 bool wishing = wish.sqrMagnitude > .01f, fast = flat.magnitude > speed + .5f;
@@ -244,7 +263,7 @@ namespace SwampMonsters
             // Something heavy may press you into the mud, but not through it.
             float feet = Position.y - Height * .5f, land = Terra.At(Position);
             if (feet < land - .6f && Position.Flat().magnitude < SwampWorld.Edge(Position) + 6f) { Body.position = new Vector3(Position.x, land + Height * .5f + .05f, Position.z); Body.linearVelocity = v.Flat(); }
-            float over = v.magnitude - TopSpeed * Faster;
+            float over = v.magnitude - (Arsenal.Drum.Zipping ? Wire.ZipSpeed * Perks.Now.Reel + 2f : TopSpeed * Faster);
             if (over > 0) Body.AddForce(v.normalized * -Mathf.Min(over, 60f * dt), ForceMode.VelocityChange);
 
             // Out past the last trees the swamp turns you round, but it does not throw you back.
@@ -279,6 +298,7 @@ namespace SwampMonsters
             if (inHand || !Alive || !Active || Dashing || Time.time < slippery) return false;
             Holder = by;
             inHand = true;
+            throughUntil = 0;
             Wriggled = 0;
             Grounded = Hauled = false;
             climbUntil = 0;

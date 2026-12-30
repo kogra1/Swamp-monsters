@@ -15,6 +15,8 @@ namespace SwampMonsters
         /// <summary>How long a swing is good for sending a stone back, and how near it has to be.</summary>
         const float BatTime = .25f, BatReach = 3.8f;
 
+        public override Tool Kind => Tool.Hammer;
+        public override bool Charging => Raising;
         public override string Title => "HAMMER";
         public override Pose Rest => Motion.Grip(new Vector3(.4f, -.42f, .66f), new Vector3(-.17f, .93f, .36f), new Vector3(-.12f, -.3f, 1));
         protected override Transform Build(Transform rig) => Models.Hammer(rig);
@@ -50,7 +52,7 @@ namespace SwampMonsters
         public override void Cancel() { down = plunging = false; queued = -9; batting = 0; }
 
         /// <summary>Where the hammer is while the button is down.</summary>
-        public Pose Hold()
+        public override Pose Hold()
         {
             if (plunging) return Raised;
             if (!down) return Rest;

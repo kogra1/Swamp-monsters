@@ -20,6 +20,13 @@ namespace SwampMonsters
         Wire line;
         float asked = -9, shot = -9, clicked;
         bool was, eager, wild;
+        /// <summary>How soon somebody can be yanked in again, how long it may take, how long a press waits for the hook to bite, and how near the hook it is over.</summary>
+        const float ZipRest = .45f, ZipMost = 1.9f, ZipWait = .7f, ZipEnds = 2.3f;
+        float zipAsked = -9, zipSince, nextZip, hangUntil;
+        /// <summary>Being yanked in to the hook.</summary>
+        public bool Zipping { get; private set; }
+        /// <summary>Holds on for a moment, for somebody whose finger the game has just taken off the button.</summary>
+        public void Hang(float seconds) => hangUntil = Time.time + seconds;
         Collider target;
 
         public Drum(Arsenal arms) => this.arms = arms;
@@ -52,12 +59,26 @@ namespace SwampMonsters
             if (c.Cast || (c.CastHeld && !was)) asked = Time.time;
             was = c.CastHeld;
             if (c.Tie) ThrowOtherEnd();
-
             var l = Line;
+            if (c.Zip && Time.time > nextZip)
+            {
+                // Another press lets go again. Otherwise it is the hook that is out, or a new one.
+                if (Zipping) { LetGo(); nextZip = Time.time + ZipRest; return; }
+                zipAsked = Time.time;
+                if (l && l.Latched && (!l.Holds || (l.Grapple && !c.CastHeld))) { l.Release(); l = null; }
+                if (!l) asked = Time.time;
+            }
+            bool zip = Time.time - zipAsked < ZipWait;
+            if (l && l.Latched && zip && l.Holds && !Zipping) StartZip(l);
+            if (l && l.Latched && zip && !l.Holds) zipAsked = -9;      // too light to pull anybody anywhere
+            if (Zipping && !(l && l.Latched)) Zipping = false;
+            if (Zipping && ((l.Hook.World - Me.Position).magnitude < ZipEnds || Time.time - zipSince > ZipMost)) { EndZip(l, c); l = Line; }
+            bool holding = c.CastHeld || Zipping || Time.time < hangUntil;
+
             if (l && l.Latched)
             {
                 eager = false;
-                if (l.Grapple && !c.CastHeld) { l.Release(); l = null; }
+                if (l.Grapple && !holding) { l.Release(); l = null; }
                 else if (Time.time - asked < Patience)
                 {
                     if (Elsewhere(l)) { l.Release(); l = null; }
@@ -77,13 +98,14 @@ namespace SwampMonsters
             if (!c.CastHeld) eager = false;
 
             if (!l) return;
-            bool pull = l.Latched && c.CastHeld;
+            bool pull = l.Latched && holding;
+            l.Zipping = Zipping;
             if (pull && !l.Reeling) l.Yank();
             l.Reeling = pull;
             l.Boosted = Me.Gas.Burning;
             if (!pull) return;
             float off = Mathf.Min(Vector3.Angle(Me.Aim, l.Hook.World - Me.Eye.transform.position), Vector3.Angle(Me.Aim, l.Bend - Me.Eye.transform.position));
-            l.Winding = 1f - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(WindWithin, SwingBeyond, off));
+            l.Winding = Zipping ? 1f : 1f - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(WindWithin, SwingBeyond, off));
             clicked -= dt * (l.Hauling ? .25f + l.Winding : 1f);
             if (clicked < 0) { clicked = .07f; Sfx.Play(Sound.Reel, Me.Position, .35f, .9f + .5f * l.Strain); }
         }
@@ -93,12 +115,37 @@ namespace SwampMonsters
         {
             if (Line) line.Release();
             line = null;
-            eager = false;
-            asked = -9;
+            eager = Zipping = false;
+            asked = zipAsked = -9;
+        }
+
+        void StartZip(Wire l)
+        {
+            Zipping = true;
+            zipSince = Time.time;
+            zipAsked = -9;
+            l.Zipping = true;
+            Me.Hop(5.5f);
+            Feel.Punch(7f); Feel.Shake(.25f);
+            Sfx.Play(Sound.Twang, Me.Position, .8f, .7f);
+            Sfx.Play(Sound.Whoosh, Me.Position, .8f, .8f);
+        }
+
+        // On a giant you come up over whatever the hook is in, so that you land on it and do not slide off it.
+        void EndZip(Wire l, Controls c)
+        {
+            Zipping = l.Zipping = false;
+            nextZip = Time.time + ZipRest;
+            if (l.Hook.On)
+            {
+                var v = Me.Velocity;
+                Me.Body.linearVelocity = v * .45f + Vector3.up * Mathf.Max(0, 7f - Mathf.Max(0, v.y) * .45f);
+            }
+            if (!c.CastHeld || l.Hook.On) LetGo();
         }
 
         /// <summary>For when the game takes over: nothing is pulled on any more.</summary>
-        public void Idle() { if (Line) line.Reeling = false; asked = -9; eager = false; }
+        public void Idle() { if (Line) line.Reeling = line.Zipping = false; asked = zipAsked = -9; eager = Zipping = false; }
 
         // In the air the wire is for flying. On the ground it stays with what it has caught.
         bool Elsewhere(Wire l)
@@ -127,7 +174,7 @@ namespace SwampMonsters
         void Shoot()
         {
             Aim(out var from, out var way);
-            line = Wire.Throw(from, way, Me.Body, arms.Hand);
+            line = Wire.Throw(from, way, Me.Body, arms.Hand, arms.Tip);
             shot = Time.time;
             asked = -9;
             eager = true;

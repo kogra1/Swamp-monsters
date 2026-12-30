@@ -7,12 +7,12 @@ namespace SwampMonsters
 {
     /// <summary>
     /// Runs the show. Put this on one object in an empty scene and press play: it builds the swamp, the player and the
-    /// interface, then deals out waves until somebody loses.
+    /// interface, then sends monsters until the time is up, and after that the boss.
     /// </summary>
     [DefaultExecutionOrder(-10)]    // after the player has read the controls, before the weapons use them up
     public sealed class Game : MonoBehaviour
     {
-        public enum Phase { Title, Arriving, Fight, Cleared, Choose, Dead }
+        public enum Phase { Title, Fight, Boss, Won, Dead }
 
         public static Game Current { get; private set; }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() { Current = null; Remembers = true; }
@@ -28,9 +28,20 @@ namespace SwampMonsters
         public bool Paused { get; private set; }
         public Player Me { get; private set; }
         public Wave Wave { get; private set; }
+        /// <summary>Minutes begun since the start of the run.</summary>
         public int WaveNumber { get; private set; }
+        /// <summary>1, and one more every time somebody stays on after the boss.</summary>
+        public int Round { get; private set; } = 1;
+        /// <summary>Seconds until the boss comes, and seconds since the beginning.</summary>
+        public float TimeLeft { get; private set; }
+        public float Survived { get; private set; }
+        public Growth Growth { get; private set; } = new();
+        /// <summary>The cards on the table, while there are any.</summary>
+        public Choice Choice { get; private set; }
+        public Frenzy Frenzy { get; private set; } = new(4, 2.5f);
+        /// <summary>Nobody else turns up for now, and no chests either.</summary>
+        [System.NonSerialized] public bool Quiet;
         public Score Score { get; private set; } = new();
-        public readonly List<Idol> Idols = new();
         public Menu Menu { get; private set; }
         public Hud Hud { get; private set; }
         public string Killer { get; private set; } = "";
@@ -38,11 +49,11 @@ namespace SwampMonsters
         public Level Level { get; private set; }
         /// <summary>The best so far in the place this is about.</summary>
         public int Best { get => best[(int)Level]; private set => best[(int)Level] = value; }
-        public int BestWave { get => bestWave[(int)Level]; private set => bestWave[(int)Level] = value; }
-        public (int points, int wave) Record(Level where) => (best[(int)where], bestWave[(int)where]);
+        /// <summary>In whole seconds.</summary>
+        public int BestTime { get => bestTime[(int)Level]; private set => bestTime[(int)Level] = value; }
+        public (int points, int seconds) Record(Level where) => (best[(int)where], bestTime[(int)where]);
         /// <summary>Whether the last run ended between somebody's teeth.</summary>
         public bool Eaten { get; private set; }
-        public int Remaining => (Wave != null ? Wave.Queue.Count : 0) + Creature.All.Count;
 
         /// <summary>Whether scores and settings are kept from one session to the next. Tests turn this off.</summary>
         public static bool Remembers = true;
@@ -57,10 +68,17 @@ namespace SwampMonsters
         Atmosphere air;
         Sheet sheet;
         Canvas canvas;
-        float nextSpawn, phaseAt, look;
+        float nextSpawn, look;
+        int fed;
+        /// <summary>How many of this lot are still to come, and when the next chest does.</summary>
+        int coming;
+        float nextChest;
+        /// <summary>What has come out of chests and not been looked at yet.</summary>
+        readonly Queue<Chest.Prize> found = new();
+        readonly List<Creature> bosses = new();
         readonly Dictionary<Charm, int> taken = new();
         Lure lure;
-        readonly int[] best = new int[2], bestWave = new int[2];
+        readonly int[] best = new int[2], bestTime = new int[2];
         readonly HashSet<Level> seen = new();
         /// <summary>Whether somebody has already had a run in the place that stands now.</summary>
         bool used;
@@ -88,7 +106,7 @@ namespace SwampMonsters
             Time.maximumDeltaTime = .05f;
             Layers.Configure();
 
-            foreach (Level l in System.Enum.GetValues(typeof(Level))) { best[(int)l] = Recall(Key("Best", l), 0); bestWave[(int)l] = Recall(Key("BestWave", l), 0); }
+            foreach (Level l in System.Enum.GetValues(typeof(Level))) { best[(int)l] = Recall(Key("Best", l), 0); bestTime[(int)l] = Recall(Key("BestTime", l), 0); }
             look = Recall(LookKey, .35f);
             Sfx.Volume = Recall(SoundKey, .8f);
             Music.Volume = Recall(MusicKey, .55f);
@@ -112,6 +130,7 @@ namespace SwampMonsters
         {
             if (Current != this) return;
             Current = null;
+            Fury.Calm();
             Creature.Died -= Tally;
             Tricks.Called -= Trick;
             (Physics.gravity, Time.fixedDeltaTime, Time.maximumDeltaTime) = (oldGravity, oldStep, oldMost);
@@ -121,7 +140,7 @@ namespace SwampMonsters
             if (canvas) Destroy(canvas.gameObject);
         }
 
-        void Enter(Phase p) { Now = p; Since = Real.Time; phaseAt = Time.time; }
+        void Enter(Phase p) { Now = p; Since = Real.Time; }
 
         /// <summary>Everything from the last run goes, whatever state it was left in.</summary>
         void Sweep()
@@ -132,8 +151,16 @@ namespace SwampMonsters
             Wire.All.Clear();
             foreach (var c in Creature.All.ToArray()) Destroy(c.gameObject);
             Creature.All.Clear();
-            foreach (var i in Idols) if (i) Destroy(i.gameObject);
-            Idols.Clear();
+            Tooth.Clear();
+            Chest.Clear();
+            Shot.Clear();
+            Trace.Clear();
+            found.Clear();
+            Fury.Calm();
+            coming = 0;
+            bosses.Clear();
+            Choice = null;
+            Quiet = false;
             foreach (var g in FindObjectsByType<Gland>(FindObjectsSortMode.None)) Destroy(g.gameObject);
             foreach (var b in FindObjectsByType<Bang>(FindObjectsSortMode.None)) Destroy(b.gameObject);
             Scraps.Clear();
@@ -145,12 +172,17 @@ namespace SwampMonsters
             Wave = null;
             WaveNumber = 0;
             Score = new Score();
+            Growth = new Growth();
+            Round = 1;
+            fed = 0;
+            TimeLeft = Survived = 0;
         }
 
         /// <summary>Makes sure of a place like that nobody has had a run in yet.</summary>
         void GoTo(Level where)
         {
             Level = Music.Where = where;
+            Frenzy = Frenzy.In(where);
             var world = SwampWorld.Current;
             if (world && world.Level == where && !used) return;
             if (world) DestroyImmediate(world.gameObject);
@@ -182,9 +214,33 @@ namespace SwampMonsters
             Creature.Spawn<Stilt>(SwampWorld.Current.Room(new Vector3(9, 0, 7)), 200);
             for (int i = 0; i < 4; i++) Creature.Spawn<Tick>(SwampWorld.Current.Room(new Vector3(6 + i * 1.3f, 0, 9 - i)), i * 80);
             Enter(Phase.Title);
-            Menu = new Menu { At = new Vector2(130, 490) }.Add("PLAY", () => Begin(Level.Swamp), "MONSTERS IN A SWAMP").Add("TITAN MODE", () => Begin(Level.Titans), "GIANTS IN A DROWNED TOWN");
-            Options(Menu).Add("QUIT", Quit);
+            MainMenu();
         }
+
+        /// <summary>Whether the title screen is asking where to go.</summary>
+        public bool PickingLevel { get; private set; }
+
+        void MainMenu()
+        {
+            PickingLevel = false;
+            Menu = Options(new Menu { At = new Vector2(130, 490) }.Add("PLAY", LevelMenu)).Add("QUIT", Quit);
+        }
+
+        void LevelMenu()
+        {
+            PickingLevel = true;
+            Menu = new Menu { At = new Vector2(130, 400) };
+            foreach (var (where, name, about) in Places) Menu.Add(name, () => Begin(where), about);
+            Menu.Add("BACK", MainMenu);
+        }
+
+        public static readonly (Level where, string name, string about)[] Places =
+        {
+            (Level.Swamp, "THE SWAMP", "MONSTERS BETWEEN GIANT TREES"),
+            (Level.Titans, "THE DROWNED TOWN", "TITANS, AND ROOFTOPS TO FLY FROM"),
+        };
+
+        void ShowLevels() { ShowTitle(); LevelMenu(); }
 
         Menu Options(Menu m) => m
             .Add("LOOK SPEED", () => look, v => { look = v; Keep(LookKey, v); if (Me) Me.Sensitivity = Mathf.Lerp(.02f, .2f, v); })
@@ -214,72 +270,194 @@ namespace SwampMonsters
             Me.Active = true;
             Me.Died += Lose;
             Menu = null;
-            NextWave();
+            PickingLevel = false;
+            StartRound();
+            nextChest = Time.time + 6f;
         }
 
-        // ---- waves ----
+        // ---- the clock ----
 
-        void NextWave()
+        /// <summary>What comes now, for a minute.</summary>
+        void NextMinute()
         {
             WaveNumber++;
-            Wave = Wave.Number(WaveNumber, rng, Level);
-            air.Set(Wave.Mood, WaveNumber == 1 ? .5f : 5f);
-            Music.Heat = Wave.Boss ? 2f : 1f;
-            Hud.Banner(Wave.Title, Wave.Hint, 3.6f);
-            Sfx.Play(Sound.Bell, Me.Position, 1f, Wave.Boss ? .5f : 1f);
-            nextSpawn = Time.time + 2.2f;
-            Enter(Phase.Arriving);
+            Fury.Rise(WaveNumber, Level);
+            Bring(Wave.Number(WaveNumber, rng, Level));
         }
 
-        void SpawnNext()
+        void Bring(Wave w)
         {
-            var beast = Wave.Queue[0];
-            Wave.Queue.RemoveAt(0);
-            Waves.Arrive(beast, Me.Position, rng);
-            nextSpawn = Time.time + Wave.Every * (Creature.All.Count < 3 ? .5f : 1f);
+            Wave = w;
+            coming = 0;
+            air.Set(w.Mood, WaveNumber == 1 ? .5f : 5f);
+            Music.Heat = w.Boss ? 2f : 1f;
+            Hud.Banner(w.Title, w.Hint, 3.6f);
+            Sfx.Play(Sound.Bell, Me.Position, 1f, w.Boss ? .5f : 1f);
+            nextSpawn = Time.time + (WaveNumber == 1 || w.Boss ? 2.2f : 1f);
         }
 
-        void Clear()
+        void Run(float dt)
         {
-            Enter(Phase.Cleared);
-            Music.Heat = 0;
-            Feel.Slow(.25f, .9f);
-            Me.Heal(25);
-            int bonus = 50 * WaveNumber;
-            Score.Bonus(bonus);
-            Hud.Call(!Wave.Boss ? "ALL QUIET" : Level == Level.Titans ? "THE TOWN IS YOURS" : "THE SWAMP IS YOURS", bonus);
-            Remember();
-        }
-
-        void Offer()
-        {
-            Enter(Phase.Choose);
-            // Around the fire, on the side the player is on, but never on top of them.
-            var here = Me.Position.Flat();
-            float side = Mathf.Atan2(here.x, here.z);
-            if (here.magnitude is > 1.6f and < 5f) side += Mathf.PI;
-            var hand = Charm.Draw(rng, taken, 3, Level);
-            for (int i = 0; i < hand.Count; i++)
+            Survived += dt;
+            if (Now == Phase.Fight)
             {
-                float a = side + (i - (hand.Count - 1) * .5f) * .72f;
-                var p = new Vector3(Mathf.Sin(a) * 3.3f, 0, Mathf.Cos(a) * 3.3f);
-                p.y = Terra.At(p);
-                var idol = Idol.Raise(hand[i], p, a * Mathf.Rad2Deg);
-                idol.Chosen += Choose;
-                Idols.Add(idol);
+                float before = TimeLeft;
+                TimeLeft = Mathf.Max(0, TimeLeft - dt);
+                if (TimeLeft < 10f && Mathf.CeilToInt(before) != Mathf.CeilToInt(TimeLeft)) Sfx.Play(Sound.Tick, Me.Position, .8f, TimeLeft < 3f ? 1.4f : 1f);
+                if (TimeLeft <= 0) { Enter(Phase.Boss); bosses.Clear(); Bring(Wave.Last(Round, Level)); }
+                else if (WaveNumber < Round * Wave.Minutes && (Round * Wave.Minutes - WaveNumber) * Wave.Length >= TimeLeft) NextMinute();
+            }
+            if (Now == Phase.Boss && Wave.Queue.Count == 0 && bosses.Count > 0 && !bosses.Exists(b => b && b.Alive)) { Win(); return; }
+            if (Quiet) return;
+            Stock();
+            if (Time.time < nextSpawn) return;
+            // Nobody has to make room for the boss.
+            bool star = Wave.Boss && Wave.Queue.Count > 0;
+            if (!star && Creature.All.Count >= Wave.Crowd) return;
+            var c = Waves.Arrive(Wave.Next(rng), Me.Position, rng);
+            if (star) bosses.Add(c);
+            // One after the other, so that they come from different sides and not all in the same frame.
+            if (star) { nextSpawn = Time.time + 1f; return; }
+            if (coming <= 0) coming = Wave.Pack;
+            coming--;
+            nextSpawn = Time.time + (coming > 0 ? .2f : Wave.Every * (Creature.All.Count < 3 ? .5f : 1f));
+        }
+
+        /// <summary>There are always a few chests about, and never the moment you have emptied one.</summary>
+        void Stock()
+        {
+            if (Time.time < nextChest) return;
+            nextChest = Time.time + Random.Range(25f, 45f);
+            if (Chest.All.Count < 3) Chest.Hide(Me.Position, rng);
+        }
+
+        /// <summary>The boss is dead, and so the place is yours. Whoever likes can stay for a harder round.</summary>
+        void Win()
+        {
+            Enter(Phase.Won);
+            Music.Heat = 0;
+            Feel.Slow(.25f, 1.2f);
+            Score.Bonus(500 * Round);
+            foreach (var c in Creature.All.ToArray()) c.Die(Source.None);
+            Tooth.CallAll();
+            Me.Active = false;
+            Remember();
+            Sfx.Play(Sound.Bell, Me.Position, 1f, 1.5f);
+            Menu = new Menu { At = new Vector2(130, 380) }.Add("CARRY ON", CarryOn, "ANOTHER ROUND, AND A HARDER ONE").Add("LEVELS", ShowLevels).Add("TITLE", ShowTitle);
+        }
+
+        void CarryOn()
+        {
+            Round++;
+            Menu = null;
+            Me.Active = true;
+            Me.Heal(999);
+            StartRound();
+        }
+
+        void StartRound()
+        {
+            TimeLeft = Wave.Minutes * Wave.Length;
+            Enter(Phase.Fight);
+            NextMinute();
+        }
+
+        // ---- levelling up ----
+
+        void Grow()
+        {
+            if (Score.Points > fed) { Growth.Gain(Score.Points - fed); fed = Score.Points; }
+            // Not in the middle of a stroke, nor in somebody's fist.
+            var arms = Me.Arsenal;
+            if ((Growth.Owed == 0 && found.Count == 0) || !Me.Alive || Me.Holder || arms.Rack == null || arms.Held.Charging) return;
+            if (Growth.Owed == 0) { Unpack(found.Dequeue()); return; }
+            int rank = Growth.Rank - Growth.Owed + 1;
+            Growth.Settle();
+            Me.Heal(10);
+            var hand = Hand(rank == 2 || rng.NextDouble() < WeaponOften);
+            Sfx.Play(Sound.Heal, Me.Position, 1f, .8f);
+            if (hand.Count == 0) { Me.Heal(30); Hud.Call("LEVEL " + rank, 0); return; }
+            Offer(hand, "LEVEL " + rank, "TAKE ONE");
+        }
+
+        /// <summary>After the first level, which always brings one: how often there is a weapon among the cards.</summary>
+        const float WeaponOften = .3f;
+
+        Tool[] Carried => System.Array.ConvertAll(Me.Arsenal.Rack, w => w.Kind);
+
+        /// <summary>Three cards, the last of which may be a weapon.</summary>
+        List<Charm> Hand(bool weapon)
+        {
+            var hand = Charm.Draw(rng, taken, weapon ? 2 : 3, Level, Carried);
+            if (weapon) hand.Add(Charm.Arm(rng, Carried));
+            return hand;
+        }
+
+        void Offer(List<Charm> hand, string title, string under)
+        {
+            Show(new Choice(hand, title, under, c => taken.TryGetValue(c, out int n) ? n : 0, it => { if (it.Shows is { } tool) PutDown(tool, () => Offer(hand, title, under)); else Choose(it); }));
+        }
+
+        void Show(Choice cards)
+        {
+            Choice = cards;
+            Feel.Paused = true;
+            Me.Active = false;
+        }
+
+        /// <summary>There are two hands' worth of weapons and no more. Asks which of them goes.</summary>
+        /// <param name="never">What happens if neither does.</param>
+        void PutDown(Tool tool, System.Action never)
+        {
+            var it = System.Array.Find(Charm.Weapons, c => c.Shows == tool);
+            var cards = new List<Charm>();
+            foreach (var w in Me.Arsenal.Rack) cards.Add(new Charm { Name = w.Title, Line = "PUT DOWN THE " + w.Title + ", TAKE THE " + it.Name, Branch = Branch.Weapon, Shows = w.Kind });
+            var keep = new Charm { Name = "NEITHER", Line = "KEEP WHAT YOU HAVE", Branch = Branch.Body, Most = 0 };
+            cards.Add(keep);
+            Show(new Choice(cards, it.Name, "WHICH ONE DOES IT REPLACE?", _ => 0, which =>
+            {
+                if (which == keep) { never(); return; }
+                Me.Arsenal.Swap(cards.IndexOf(which), tool);
+                Resume(it.Name);
+            }));
+        }
+
+        /// <summary>Something has come out of a chest.</summary>
+        public void Found(Chest.Prize what, Vector3 at)
+        {
+            if (Now is not (Phase.Fight or Phase.Boss)) return;
+            switch (what)
+            {
+                case Chest.Prize.Teeth: Tooth.Drop(at, Mathf.Max(20, Growth.Need * 2 / 5), 12); Hud.Call("TEETH", 0); break;
+                case Chest.Prize.Healing: Me.Heal(35); Gland.Drop(at, 3); Sfx.Play(Sound.Heal, at, 1f); Hud.Call("PATCHED UP", 0); break;
+                default: found.Enqueue(what); break;         // cards wait for a quiet moment, as they do with a level
             }
         }
 
-        void Choose(Idol it)
+        void Unpack(Chest.Prize what)
         {
-            it.Charm.Take(Me);
-            taken[it.Charm] = taken.TryGetValue(it.Charm, out int n) ? n + 1 : 1;
-            Hud.Banner(it.Charm.Name, it.Charm.Line, 2.4f);
             Sfx.Play(Sound.Heal, Me.Position, 1f, .8f);
-            foreach (var other in Idols) if (other && other != it) other.Sink();
-            Idols.Clear();
-            Enter(Phase.Cleared);
-            phaseAt = Time.time + 1.3f;
+            if (what == Chest.Prize.Weapon) { var it = Charm.Arm(rng, Carried); PutDown(it.Shows.Value, () => Resume("LEFT IT")); return; }
+            var hand = Hand(false);
+            if (hand.Count == 0) { Me.Heal(30); Hud.Call("PATCHED UP", 0); return; }
+            Offer(hand, "A CHEST", "TAKE ONE");
+        }
+
+        void Choose(Charm it)
+        {
+            it.Take(Me);
+            taken[it] = taken.TryGetValue(it, out int n) ? n + 1 : 1;
+            Resume(it.Name);
+        }
+
+        void Resume(string call)
+        {
+            Choice = null;
+            Hud.Call(call, 0);
+            Sfx.Play(Sound.Latch, Me.Position, .8f, .8f);
+            Feel.Paused = false;
+            Me.Active = Me.Alive;
+            Me.Arsenal.Drum.Hang(.7f);
         }
 
         // ---- scoring ----
@@ -293,9 +471,12 @@ namespace SwampMonsters
 
         void Tally(Creature c, Source by)
         {
-            if (Now is Phase.Title or Phase.Dead) return;
+            if (Now is Phase.Title or Phase.Won or Phase.Dead) return;
             Score.Kill(c.Worth);
             var at = c.Position;
+            if (Frenzy.Kill()) { Hud.Call("FRENZY", 0); if (Me) { Me.Heal(Frenzy.Heals); Sfx.Play(Sound.Heal, Me.Position, .5f, 1.5f); } }
+            if (by != Source.Sulphur && c.Worth < 1000 && Random.value < (c is Titan ? Chest.FromGiant : Chest.FromSmall)) Chest.Place(at);
+            Tooth.Drop(at, Mathf.Max(1, c.Worth / 2), c.Worth >= 1000 ? 14 : Mathf.Clamp(c.Worth / 12, 1, 6));
             bool flung = Time.time - c.FlungAt < 5f, wired = Time.time - c.WiredAt < 2.5f;
             var giant = c as Titan;
             string trick = giant && giant.Ended != Titan.End.Other ? Felled(giant, by) : by switch
@@ -312,7 +493,7 @@ namespace SwampMonsters
             if (by == Source.Impact && Perks.Now.Volatile && c is not Bloat) Bang.After(.1f, at, 4.2f, 30f, 10f);
             if (Me && Me.Alive)
             {
-                Me.Arsenal.Sword.Meter = Mathf.Min(1f, Me.Arsenal.Sword.Meter + (giant ? .4f : .12f));
+                if (Me.Arsenal.Rack != null) foreach (var w in Me.Arsenal.Rack) if (w is Sword blade) blade.Meter = Mathf.Min(1f, blade.Meter + (giant ? .4f : .12f));
                 if (giant && giant.Ended == Titan.End.Nape && Perks.Now.SecondWind > 0) { Me.Heal(Perks.Now.SecondWind); Me.Gas.Fill(); Sfx.Play(Sound.Heal, Me.Position, .8f, 1.1f); }
                 int glands = c.Worth >= 1000 ? 8 : giant ? c.Worth >= 100 ? 4 : 3 : c.Worth >= 40 ? 2 : Random.value < .3f ? 1 : 0;
                 if (glands > 0 && by != Source.Sulphur) Gland.Drop(at, glands);
@@ -335,16 +516,16 @@ namespace SwampMonsters
             Music.Heat = 0;
             Remember();
             Enter(Phase.Dead);
-            Menu = new Menu { At = new Vector2(130, 380) }.Add("AGAIN", Begin).Add("TITLE", ShowTitle);
+            Menu = new Menu { At = new Vector2(130, 380) }.Add("AGAIN", Begin).Add("LEVELS", ShowLevels).Add("TITLE", ShowTitle);
         }
 
         void Remember()
         {
             Best = Mathf.Max(Best, Score.Points);
-            BestWave = Mathf.Max(BestWave, WaveNumber);
+            BestTime = Mathf.Max(BestTime, Mathf.FloorToInt(Survived));
             if (!Remembers) return;
             PlayerPrefs.SetInt(Key("Best", Level), Best);
-            PlayerPrefs.SetInt(Key("BestWave", Level), BestWave);
+            PlayerPrefs.SetInt(Key("BestTime", Level), BestTime);
             PlayerPrefs.Save();
         }
 
@@ -352,7 +533,7 @@ namespace SwampMonsters
 
         public void Pause(bool on)
         {
-            if (on == Paused || (on && Now is Phase.Title or Phase.Dead)) return;
+            if (on == Paused || Choice != null || (on && Now is Phase.Title or Phase.Won or Phase.Dead)) return;
             Paused = Feel.Paused = on;
             if (Me) Me.Active = !on && Me.Alive;
             Menu = on ? Options(new Menu { At = new Vector2(130, 620) }.Add("BACK TO IT", () => Pause(false))).Add("START AGAIN", Begin).Add("TITLE", ShowTitle) : null;
@@ -362,17 +543,20 @@ namespace SwampMonsters
 
         void Update()
         {
-            if (Me && Me.Controls.Pause) { Me.Controls.Pause = false; Pause(!Paused); }
+            if (Me && Me.Controls.Pause) { Me.Controls.Pause = false; if (PickingLevel) MainMenu(); else Pause(!Paused); }
             // Letting a click through as an attack the instant a menu closes would be rude, so menus wait for a beat on death.
-            if (Menu != null && (Now != Phase.Dead || Real.Time - Since > 1.2f)) Menu.Update(sheet);
-            bool free = Menu != null;
+            Choice?.Update(sheet);
+            if (Menu != null && (Now is not (Phase.Dead or Phase.Won) || Real.Time - Since > 1.2f)) Menu.Update(sheet);
+            bool free = Menu != null || Choice != null;
             if (!Application.isBatchMode)
             {
                 Cursor.lockState = free ? CursorLockMode.None : CursorLockMode.Locked;
                 Cursor.visible = free;
             }
-            if (Paused) return;
+            if (Paused || Choice != null) return;
             Score.Step(Time.deltaTime);
+            Frenzy.Step(Time.deltaTime);
+            if (Me) Me.Hurry = Frenzy.On ? Frenzy.Speed : 1f;
 
             switch (Now)
             {
@@ -385,22 +569,13 @@ namespace SwampMonsters
                         Waves.Arrive(Random.value < .25f ? Beast.Stilt : Beast.Tick, at, Random.value * 360f);
                     }
                     break;
-                case Phase.Arriving:
-                    if (Time.time >= nextSpawn) Enter(Phase.Fight);
-                    break;
                 case Phase.Fight:
-                    if (Wave.Queue.Count > 0) { if (Creature.All.Count < Wave.Crowd && Time.time >= nextSpawn) SpawnNext(); }
-                    else if (Creature.All.Count == 0 && FindAnyObjectByType<Bang>() == null) Clear();
-                    break;
-                case Phase.Cleared:
-                    if (Time.time - phaseAt < 1.7f) break;
-                    if (taken.Count > 0 && chosenFor == WaveNumber) NextWave();
-                    else { chosenFor = WaveNumber; Offer(); }
+                case Phase.Boss:
+                    Run(Time.deltaTime);
+                    if (Now is Phase.Fight or Phase.Boss) Grow();
                     break;
             }
         }
-
-        int chosenFor;
 
         void LateUpdate()
         {

@@ -80,7 +80,7 @@ namespace SwampMonsters
 
         protected override void Think(float dt)
         {
-            cooldown -= dt;
+            cooldown -= dt * Fury.Haste;
             Drive = Vector3.zero;
             if (!InControl && act != Act.Roam) Calm(1.2f);
             var prey = Target;

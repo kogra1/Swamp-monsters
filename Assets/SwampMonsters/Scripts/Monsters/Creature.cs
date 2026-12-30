@@ -52,11 +52,14 @@ namespace SwampMonsters
 
         protected abstract void Assemble(Vector3 at, Quaternion turn);
         protected abstract void Think(float dt);
+        /// <summary>Makes it this many times as fast on its feet, for good.</summary>
+        protected virtual void Hurry(float times) { }
 
         public static T Spawn<T>(Vector3 at, float yaw = 0) where T : Creature
         {
             var c = new GameObject(typeof(T).Name).AddComponent<T>();
             c.Assemble(at, Quaternion.Euler(0, yaw, 0));
+            if (Fury.Pace != 1f) c.Hurry(Fury.Pace);
             foreach (var p in c.Parts) p.transform.SetParent(c.transform, true);
             for (int i = 0; i < c.Parts.Count; i++)
                 for (int j = i + 1; j < c.Parts.Count; j++) Physics.IgnoreCollision(c.Parts[i].Shell, c.Parts[j].Shell);

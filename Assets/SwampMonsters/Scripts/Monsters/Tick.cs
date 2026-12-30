@@ -81,7 +81,7 @@ namespace SwampMonsters
 
         protected override void Think(float dt)
         {
-            cooldown -= dt;
+            cooldown -= crouched ? dt : dt * Fury.Haste;
             Drive = Vector3.zero;
             var prey = Target;
             if (prey == null) { Facing = Quaternion.Euler(0, 40f * dt, 0) * Facing; return; }

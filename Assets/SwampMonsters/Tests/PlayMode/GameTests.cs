@@ -12,7 +12,7 @@ namespace SwampMonsters.Tests
     {
         protected Game game;
 
-        protected IEnumerator Open(bool begin = true, int seed = 11)
+        protected IEnumerator Open(bool begin = true, int seed = 11, bool decide = true)
         {
             Object.Destroy(GameObject.Find("TestFloor"));
             Game.Remembers = false;
@@ -22,6 +22,7 @@ namespace SwampMonsters.Tests
             game = go.AddComponent<Game>();
             game.Seed = seed;
             go.SetActive(true);
+            if (decide) go.AddComponent<Decider>();
             yield return null;
             if (begin) game.Begin();
             game.Me.Controls.Scripted = true;
@@ -33,16 +34,16 @@ namespace SwampMonsters.Tests
         protected IEnumerator Until(System.Func<bool> done, float most, string what)
         {
             for (float t = 0; t < most; t += .1f) { if (done()) yield break; yield return Simulate(.1f); }
-            Assert.Fail($"gave up waiting for {what}: {game.Now}, {game.Remaining} left");
+            Assert.Fail($"gave up waiting for {what}: {game.Now}, {Creature.All.Count} about");
         }
 
-        protected IEnumerator FinishWave()
-        {
-            yield return Until(() => game.Now == Game.Phase.Fight, 6, "the fight");
-            game.Wave.Queue.Clear();
-            KillAll();
-            yield return Until(() => game.Now == Game.Phase.Choose, 12, "the idols");
-        }
+        /// <summary>Takes a card as soon as there are any, so that the world goes on.</summary>
+        sealed class Decider : MonoBehaviour { void Update() { if (Game.Current && Game.Current.Choice != null) { Game.Current.Choice.Take(0); Game.Current.Me.Controls.Scripted = true; } } }
+
+        /// <summary>Winds the clock on to so many seconds before the boss.</summary>
+        protected void Wind(float left) => typeof(Game).GetProperty(nameof(Game.TimeLeft)).SetValue(game, left);
+
+        protected void Pick(string label) { game.Menu.Items.First(i => i.Label == label).Pick(); game.Me.Controls.Scripted = true; }
 
         /// <summary>Draws the interface as it would look in windows of several shapes, and checks that all of it is on the screen.</summary>
         protected void Fits(string what)
@@ -69,31 +70,78 @@ namespace SwampMonsters.Tests
     public class GameTests : InGame
     {
         [UnityTest]
-        public IEnumerator From_the_title_to_the_second_wave()
+        public IEnumerator When_the_time_is_up_the_boss_comes_and_nobody_else_goes([Values] Level where)
         {
             yield return Open(false);
             Assert.AreEqual(Game.Phase.Title, game.Now); Assert.IsFalse(game.Me.Active); Assert.Greater(Creature.All.Count, 2);
+            game.Begin(where); game.Me.Controls.Scripted = true;
+            Perks.Now.DamageTaken = 0;
+            Assert.AreEqual(Game.Phase.Fight, game.Now); Assert.AreEqual(1, game.WaveNumber); Assert.IsEmpty(Creature.All); Assert.AreEqual(Wave.Minutes * 60, game.TimeLeft, 1f);
+            yield return Until(() => Creature.All.Count >= 2, 15, "somebody");
+            Wind(Wave.Length * (Wave.Minutes - 1) + .2f);
+            yield return Until(() => game.WaveNumber == 2, 2, "the second minute");
+            Wind(.5f);
+            var before = Creature.All.ToList();
+            yield return Until(() => game.Now == Game.Phase.Boss, 3, "the end of the clock");
+            Assert.IsTrue(before.All(c => c && c.Alive) && game.Me.Alive, "everybody lives");
+            yield return Until(() => Creature.All.Any(c => c.Worth >= 1000), 5, "the boss");
+            Fits("the boss is here");
             yield return Simulate(1f);
-            game.Begin();
-            game.Me.Controls.Scripted = true;
-            Assert.AreEqual(1, game.WaveNumber); Assert.IsEmpty(Creature.All);
-            yield return Until(() => Creature.All.Count >= 3, 12, "monsters");
-            yield return FinishWave();
-            Assert.AreEqual(3, game.Idols.Count);
-            var here = game.Me.Body.position;
-            foreach (var far in new[] { new Vector3(40, 15, 0), new Vector3(0, 15, -40) }) { game.Me.Body.position = far; yield return Simulate(.05f); Fits("a long way from the idols"); }
-            game.Me.Body.position = here; game.Me.Body.linearVelocity = Vector3.zero;
+            Assert.AreEqual(Game.Phase.Boss, game.Now);
+            Creature.All.First(c => c.Worth >= 1000).Die(Source.Sword);
+            yield return Until(() => game.Now == Game.Phase.Won, 2, "the end");
+            yield return Simulate(2f); Fits("won"); Assert.IsEmpty(Creature.All);
+            Assert.Greater(game.Record(where).points, 1000); Assert.GreaterOrEqual(game.Record(where).seconds, 3);
+            Pick("CARRY ON");
+            yield return Simulate(.5f);
+            Assert.AreEqual(2, game.Round); Assert.AreEqual(Game.Phase.Fight, game.Now); Assert.IsTrue(game.Me.Active); Assert.AreEqual(Wave.Minutes + 1, game.WaveNumber); Assert.Greater(game.TimeLeft, Wave.Minutes * 60 - 5);
+        }
 
-            var idol = game.Idols[1];
-            var to = (idol.Top - game.Me.Position).Flat();
-            game.Me.Body.position = idol.Top - to.normalized * 1.8f;
-            game.Me.Face(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 12);
-            yield return Simulate(1f);
-            game.Me.Controls.Fire = game.Me.Controls.FireHeld = true;
-            yield return Simulate(.05f);
-            game.Me.Controls.FireHeld = false;
-            yield return Until(() => game.WaveNumber == 2, 6, "wave two");
-            Assert.IsEmpty(game.Idols);
+        [UnityTest]
+        public IEnumerator Points_and_teeth_make_levels_and_every_level_asks_for_a_card()
+        {
+            yield return Open(true, 11, false);
+            game.Quiet = true;
+            yield return Simulate(.5f);
+            int half = game.Growth.Need / 2;
+            game.Score.Bonus(half); yield return Simulate(.1f);
+            Assert.AreEqual(half, game.Growth.Have); Assert.IsNull(game.Choice); Assert.AreEqual(1, game.Growth.Rank);
+            // The rest of it in teeth, next to the player.
+            Tooth.Drop(game.Me.Position + Vector3.right * 2f, game.Growth.Need - half, 4);
+            for (int i = 0; i < 200 && game.Choice == null; i++) yield return Simulate(1 / 60f);
+            Assert.AreEqual(2, game.Growth.Rank); Assert.IsNotNull(game.Choice); Assert.AreEqual(3, game.Choice.Cards.Count);
+            yield return null; yield return null;
+            float when = Time.time;
+            for (int i = 0; i < 10; i++) yield return null;
+            Assert.AreEqual(when, Time.time, "the world waits"); Assert.IsFalse(game.Me.Active);
+            for (float t = 0; t < .5f; t += Real.Delta) yield return null;
+            Fits("the cards");
+            game.Pause(true); Assert.IsFalse(game.Paused, "one thing at a time");
+            game.Choice.Take(1); game.Me.Controls.Scripted = true;
+            yield return Simulate(.3f);
+            Assert.IsNull(game.Choice); Assert.IsTrue(game.Me.Active); Assert.Greater(Time.time, when);
+            // Two levels at once are two cards.
+            game.Score.Bonus(game.Growth.Need + Growth.Cost(3));
+            yield return null; yield return null;
+            Assert.IsNotNull(game.Choice); game.Choice.Take(0); yield return Simulate(.1f);
+            Assert.IsNotNull(game.Choice); game.Choice.Take(0); game.Me.Controls.Scripted = true; yield return Simulate(.1f);
+            Assert.IsNull(game.Choice); Assert.AreEqual(4, game.Growth.Rank);
+        }
+
+        [UnityTest]
+        public IEnumerator Whoever_dies_leaves_teeth_behind()
+        {
+            yield return Open();
+            game.Quiet = true;
+            var at = game.Me.Position + Vector3.forward * 20f;
+            Creature.Spawn<Slab>(SwampWorld.Current.Room(at)).Die(Source.Hammer);
+            Assert.IsNotEmpty(Tooth.All); int worth = Tooth.All.Sum(t => t.Worth);
+            yield return Simulate(2f);
+            Assert.AreEqual(worth, Tooth.All.Sum(t => t.Worth), "too far off to be picked up");
+            foreach (var t in Tooth.All) Assert.Greater(t.transform.position.y, Terra.At(t.transform.position) - .1f);
+            for (int i = 0; i < 300; i++) Tooth.Drop(at, 3, 1);
+            Assert.LessOrEqual(Tooth.All.Count, 100); Assert.AreEqual(worth + 900, Tooth.All.Sum(t => t.Worth), "none of it is lost");
+            game.Begin(); yield return null; Assert.IsEmpty(Tooth.All);
         }
 
         [UnityTest]
@@ -207,7 +255,7 @@ namespace SwampMonsters.Tests
             Assert.AreEqual(Game.Phase.Dead, game.Now); Assert.AreEqual("TICK", game.Killer);
             game.Menu.Items[0].Pick();
             yield return null;
-            Assert.AreEqual(Game.Phase.Arriving, game.Now); Assert.IsTrue(game.Me.Alive); Assert.IsNull(game.Menu);
+            Assert.AreEqual(Game.Phase.Fight, game.Now); Assert.IsTrue(game.Me.Alive); Assert.IsNull(game.Menu);
         }
 
         [UnityTest]
@@ -242,6 +290,7 @@ namespace SwampMonsters.Tests
             var waves = Enumerable.Range(1, 12).Select(n => Wave.Number(n, new System.Random(n))).ToList();
             string Longest(System.Collections.Generic.IEnumerable<string> all) => all.OrderByDescending(s => Letters.Measure(s, 1)).First();
             game.Hud.Banner(Longest(waves.Select(w => w.Title).Concat(Charm.All.Select(c => c.Name))), Longest(waves.Select(w => w.Hint).Concat(Charm.All.Select(c => c.Line))));
+            waves.Add(Wave.Last(1, Level.Swamp));
             Creature.Spawn<Grandfather>(new Vector3(0, 0, 25));
             yield return Simulate(1f);
             Fits("banner and boss");
@@ -355,6 +404,7 @@ namespace SwampMonsters.Tests
                 if (Chance(1.5)) c.Cast = c.CastHeld = !c.CastHeld;
                 if (Chance(.6)) c.Sprint = !c.Sprint;
                 if (Chance(1.2)) c.Pick = rng.Next(2);
+                if (Chance(.5) && me.Arsenal.Rack != null) me.Arsenal.Swap(rng.Next(2), (Tool)rng.Next(8));
                 if (Chance(.6)) c.Kick = true;
                 if (Chance(.4)) c.Tie = true;
                 if (Chance(.6)) c.Jump = true;
@@ -372,7 +422,7 @@ namespace SwampMonsters.Tests
         {
             yield return Open();
             var me = game.Me;
-            game.Wave.Queue.Clear();
+            game.Quiet = true;
             yield return Until(() => me.Grounded && me.Arsenal.Rack != null, 4, "feet on the ground");
             var at = me.Position + Vector3.forward * 2f;
             at.y = Terra.At(at);

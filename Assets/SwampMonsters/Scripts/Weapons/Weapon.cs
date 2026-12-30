@@ -44,7 +44,10 @@ namespace SwampMonsters
         }
     }
 
-    /// <summary>One of the three tools. Runs once per frame while in hand.</summary>
+    /// <summary>Everything there is to carry in the right hand. Two of them at a time.</summary>
+    public enum Tool : byte { Hammer, Sword, Katana, Mace, Knives, Revolver, Shotgun, Scepter }
+
+    /// <summary>One of the things in the player's right hand. Runs once per frame while it is out.</summary>
     public abstract class Weapon
     {
         protected Arsenal Arms { get; private set; }
@@ -52,9 +55,27 @@ namespace SwampMonsters
         public Transform Model { get; protected set; }
         public readonly Motion Motion = new();
 
+        public abstract Tool Kind { get; }
         public abstract string Title { get; }
         public abstract Pose Rest { get; }
         public virtual bool Busy => !Motion.Idle;
+        /// <summary>Where it is while nothing is being done with it, or while the button is down.</summary>
+        public virtual Pose Hold() => Rest;
+        /// <summary>In the middle of getting ready for something. The game does not interrupt that.</summary>
+        public virtual bool Charging => false;
+        /// <summary>From 0 to 1, how ready it is for what it does when the button is let go.</summary>
+        public virtual float Power => 0;
+        /// <summary>Rounds in it, or knives in the hand, and how many there can be. Nothing for what needs none.</summary>
+        public virtual (int have, int of) Load => (0, 0);
+        /// <summary>From 0 to 1, for what runs down and fills up again. Less than 0 for what does not.</summary>
+        public virtual float Reserve => -1f;
+
+        public static Weapon Make(Tool kind) => kind switch
+        {
+            Tool.Hammer => new Hammer(), Tool.Sword => new Sword(), Tool.Katana => new Katana(), Tool.Mace => new Mace(),
+            Tool.Knives => new Knives(), Tool.Revolver => new Revolver(), Tool.Shotgun => new Shotgun(), Tool.Scepter => new Scepter(),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
 
         protected abstract Transform Build(Transform rig);
         public abstract void Tick(Controls c, float dt);
@@ -67,11 +88,21 @@ namespace SwampMonsters
         /// How much harder a blow lands for the speed behind it. That only counts against giants: standing still you scratch
         /// them, at a run it is an ordinary blow, and in full flight you go right through.
         /// </summary>
-        protected float Rush(Chunk c)
+        protected float Rush(Chunk c) => Rush(Me, c);
+        static float Rush(Player Me, Chunk c)
         {
             if (!c.Owner || !c.Owner.Giant || Me.Holder) return 1f;      // whoever is being held has no way of moving, and good reason to hit hard
             float speed = (Me.Velocity - c.Body.GetPointVelocity(Me.Position)).magnitude / 8f;
             return speed < 1f ? Mathf.Lerp(.5f, 1f, speed) : 1f + (speed - 1f) * Perks.Now.Momentum;
+        }
+
+        /// <summary>A stab, a bullet or a spell going into something. What it does to a giant depends on speed as well, and from far away it does little.</summary>
+        public static void Wound(Player by, Chunk c, Vector3 at, Vector3 way, float damage, float push, Source with)
+        {
+            if (!c || c.Health <= 0) return;
+            if (c.Owner && c.Owner.Giant) damage *= Mathf.Min(2.5f, Rush(by, c)) * Mathf.Lerp(1f, .35f, Mathf.InverseLerp(12f, 40f, (at - by.Position).magnitude));
+            if (c.Made.Hard) Fx.Sparks(at, -way, 5); else Fx.Goo(at, -way, c.Made, 7f);
+            c.Hit(new Blow { Point = at, Direction = way, Damage = damage, Push = Mathf.Min(push, c.Body.mass * 4f), By = with });
         }
 
         // ---- shared aiming ----
