@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
-    public enum Sound { Thud, Knock, Crack, Splat, Slice, Clang, Step, Growl, Shriek, Hiss, Boom, Pop, Twang, Latch, Whoosh, Hurt, Splash, Reel, Slam, Bell, Tick, Cast, Gas, Jet, Wind, Rustle, Heal }
+    public enum Sound { Thud, Knock, Crack, Splat, Slice, Clang, Step, Growl, Shriek, Hiss, Boom, Pop, Twang, Latch, Whoosh, Hurt, Splash, Reel, Slam, Bell, Tick, Cast, Gas, Jet, Wind, Rustle, Roar, Stomp, Chomp, Crash, Steam, Groan, Heal }
 
     /// <summary>Every sound effect, made from noise and sine waves when the game starts.</summary>
     public sealed class Sfx : MonoBehaviour
@@ -43,7 +43,7 @@ namespace SwampMonsters
         {
             var s = new GameObject("Voice").AddComponent<AudioSource>();
             s.transform.SetParent(transform, false);
-            s.playOnAwake = false; s.spatialBlend = .88f; s.rolloffMode = AudioRolloffMode.Linear; s.minDistance = 3f; s.maxDistance = 58f; s.dopplerLevel = 0; s.spread = 40f;
+            s.playOnAwake = false; s.spatialBlend = .88f; s.rolloffMode = AudioRolloffMode.Linear; s.minDistance = Earshot * .05f; s.maxDistance = Earshot; s.dopplerLevel = 0; s.spread = 40f;
             return s;
         }
 
@@ -70,7 +70,11 @@ namespace SwampMonsters
             }
         }
 
-        public static void Play(Sound s, Vector3 at, float volume = 1f, float pitch = 1f)
+        /// <summary>How far most things carry.</summary>
+        public const float Earshot = 58f;
+
+        /// <param name="range">How far off it is when you no longer hear it.</param>
+        public static void Play(Sound s, Vector3 at, float volume = 1f, float pitch = 1f, float range = Earshot)
         {
             if (!it || clips == null || volume * Volume < .01f) return;
             // The same sound many times in one instant is just loud, so let one through.
@@ -79,6 +83,7 @@ namespace SwampMonsters
             var v = it.voices[it.next];
             it.next = (it.next + 1) % Voices;
             v.transform.position = at;
+            v.minDistance = range * .05f; v.maxDistance = range;
             v.clip = clips[(int)s][UnityEngine.Random.Range(0, clips[(int)s].Length)];
             v.volume = volume * Volume;
             v.pitch = pitch * UnityEngine.Random.Range(.94f, 1.06f) * Drag;
@@ -118,7 +123,7 @@ namespace SwampMonsters
     }
 
     /// <summary>A pocket synthesiser. Only plain maths, so it can run on any thread.</summary>
-    public static class Synth
+    public static partial class Synth
     {
         public const int Rate = 44100;
         const float Tau = 6.2831853f;
@@ -187,6 +192,13 @@ namespace SwampMonsters
             float R(float a, float b) => a + (float)r.NextDouble() * (b - a);
             float phase = 0, tune = R(.94f, 1.07f);
             float Sweep(float hz) { phase += Tau * hz * tune / Rate; return Mathf.Sin(phase); }
+            // Vocal cords, with some of the note an octave below in it.
+            float Buzz(float hz, float rough)
+            {
+                phase += Tau * hz * tune / Rate;
+                float turns = phase / Tau;
+                return ((Mathf.Repeat(turns, 1f) + Mathf.Repeat(turns * .5f, 1f) * .7f) * 2 - 1.7f) * (1f + .55f * Mathf.Sin(phase / Mathf.Max(1f, hz) * rough));
+            }
 
             switch (s)
             {
@@ -271,6 +283,56 @@ namespace SwampMonsters
                     float slow = R(11, 17), quick = R(31, 47);
                     return Wave(.44f, t => k.High(k.Noise(), 2100) * Mathf.Abs(Mathf.Sin(t * Tau * slow) * Mathf.Sin(t * Tau * quick)) * Mathf.Min(1, t * 40) * Decay(t, 5.5f));
                 }
+                case Sound.Roar:
+                {
+                    // A voice, only far too big: a rough buzz an octave and a half too low, through a mouth that opens and shuts.
+                    Kit throat = new(seed + 900), nose = new(seed + 901);
+                    float rough = R(29, 41), mouth = R(.9f, 1.15f);
+                    return Wave(2.3f, t =>
+                    {
+                        float open = Mathf.Sin(Mathf.Pow(Mathf.Min(1, t / 2.3f), .58f) * Mathf.PI);      // quick to open, slow to shut
+                        float x = Buzz(58 + 46 * Mathf.Min(1, t * 1.7f) * (1 - .22f * t) + 5 * Mathf.Sin(t * Tau * 5.3f), rough) + k.Noise() * .5f;
+                        return Clip((throat.Band(x, (330 + 380 * open) * mouth, .4f) * 1.2f + nose.Band(x, (820 + 480 * open) * mouth, .35f) * .6f + k.Low(x, 230) * 1.3f) * 1.7f) * Mathf.Min(1, t * 9) * Mathf.Pow(open, .6f);
+                    });
+                }
+                case Sound.Groan:
+                {
+                    // All the air going out of it.
+                    Kit throat = new(seed + 900);
+                    float rough = R(15, 22);
+                    return Wave(2f, t =>
+                    {
+                        float gone = t / 2f;
+                        float x = Buzz(Mathf.Lerp(98, 40, Mathf.Sqrt(gone)) + 3 * Mathf.Sin(t * Tau * 4.4f), rough) + k.Noise() * (.25f + .7f * gone);
+                        return Clip((throat.Band(x, Mathf.Lerp(620, 260, gone), .45f) * 1.3f + k.Low(x, 260) * 1.5f) * 1.7f) * Mathf.Min(1, t * 14) * Mathf.Pow(1 - gone, 1.2f);
+                    });
+                }
+                // The ground takes it, and then the gravel settles.
+                case Sound.Stomp: return Wave(1.05f, t => Clip((Sweep(27 + 74 * Decay(t, 17)) * 2.1f * Decay(t, 5.5f) + k.Low(k.Noise(), 130 + 1100 * Decay(t, 32)) * 2.4f * Decay(t, 8)) * 1.6f) + (t > .07f ? k.Band(k.Noise(), 640, .5f) * Decay(t - .07f, 9) * .4f : 0));
+                case Sound.Chomp:
+                {
+                    var hits = new float[6];
+                    for (int i = 0; i < hits.Length; i++) hits[i] = i == 0 ? 0 : R(.05f, .26f);
+                    return Wave(.5f, t =>
+                    {
+                        float env = 0;
+                        foreach (float h in hits) if (t >= h) env += Decay(t - h, 90) * (h == 0 ? 1f : .4f);
+                        return k.Band(k.Noise(), 1250, .4f) * env * 1.2f + Sweep(74 + 190 * Decay(t, 42)) * Decay(t, 15) * 1.1f + Mathf.Sin(t * Tau * 830 * tune) * Decay(t, 70) * .4f;
+                    });
+                }
+                case Sound.Crash:
+                {
+                    // Beams going one after another, fewer and fewer of them, over a long rumble.
+                    var hits = new float[34];
+                    for (int i = 0; i < hits.Length; i++) hits[i] = i < 3 ? i * .012f : Mathf.Pow(R(0, 1), 1.7f) * 2.1f;
+                    return Wave(2.6f, t =>
+                    {
+                        float env = 0;
+                        foreach (float h in hits) if (t >= h && t - h < .14f) env += Decay(t - h, 58) * (h < .03f ? 1f : .55f - .16f * h);
+                        return Clip((k.Low(k.Noise(), 210 + 900 * Decay(t, 3)) * 9f * Mathf.Min(1, t * 16) * Decay(t, 1.35f) + Sweep(31 + 60 * Decay(t, 11)) * 1.4f * Decay(t, 2.6f) + k.Band(k.Noise(), 1150, .45f) * env * 1.5f) * 1.5f);
+                    });
+                }
+                case Sound.Steam: return Wave(1.9f, t => (k.High(k.Noise(), 2300) + k.Band(k.Noise(), 1500 - 420 * t, .6f) * .35f) * Mathf.Min(1, t * 26) * Decay(t, 1.7f) * (1f + .12f * Mathf.Sin(t * Tau * 13)));
                 case Sound.Bell: return Wave(2.4f, t => (Mathf.Sin(t * Tau * 196 + 2.4f * Decay(t, 2.5f) * Mathf.Sin(t * Tau * 274)) * Decay(t, 1.7f) + Mathf.Sin(t * Tau * 588) * Decay(t, 3.4f) * .3f));
                 case Sound.Tick: return Wave(.06f, t => Mathf.Sin(t * Tau * 1240 * tune) * Decay(t, 95) + k.Noise() * Decay(t, 400) * .3f);
                 default:
@@ -471,51 +533,68 @@ namespace SwampMonsters
         /// <summary>0 title and rest, 1 fighting, 2 boss.</summary>
         public static float Heat;
         public static float Volume = .55f;
-        static Task<float[][]> baking;
-        AudioSource[] parts;
+        /// <summary>Whose tune it is.</summary>
+        public static Level Where;
+        /// <summary>The music for each place, and the parts that play it.</summary>
+        static Task<float[][]>[] scores;
+        readonly AudioSource[][] bands = new AudioSource[2][];
         AudioSource air;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() => Heat = 0;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() { Heat = 0; Where = Level.Swamp; }
 
         void Awake()
         {
-            baking ??= Task.Run(() =>
-            {
-                var all = new float[5][];
-                Parallel.For(0, 5, i => all[i] = i < 4 ? Synth.Part(i) : Synth.Ambience(24f));
-                return all;
-            });
+            if (scores != null) return;
+            // The swamp is where everybody starts. The town can wait until that is done, and must not take up the whole computer.
+            var swamp = Task.Run(() => Write(Level.Swamp, 5, -1));
+            scores = new[] { swamp, swamp.ContinueWith(_ => Write(Level.Titans, 4, 2)) };
+        }
+
+        // The fifth is no part of the tune but the wind and the frogs, which are the same everywhere.
+        static float[][] Write(Level where, int parts, int atOnce)
+        {
+            var all = new float[parts][];
+            Parallel.For(0, parts, new ParallelOptions { MaxDegreeOfParallelism = atOnce }, i => all[i] = i < 4 ? Synth.Part(i, where) : Synth.Ambience(24f));
+            return all;
         }
 
         void Update()
         {
-            if (parts == null)
-            {
-                if (!baking.IsCompleted) return;
-                if (baking.IsFaulted) { Debug.LogException(baking.Exception); enabled = false; return; }
-                parts = new AudioSource[4];
-                double when = AudioSettings.dspTime + .15;
-                for (int i = 0; i < 5; i++)
-                {
-                    var s = gameObject.AddComponent<AudioSource>();
-                    s.clip = AudioClip.Create(i < 4 ? "Part " + i : "Swamp", baking.Result[i].Length, 1, Synth.Rate, false);
-                    s.clip.SetData(baking.Result[i], 0);
-                    s.loop = true; s.volume = 0; s.spatialBlend = 0; s.priority = 0;
-                    s.PlayScheduled(when);
-                    if (i < 4) parts[i] = s; else air = s;
-                }
-            }
+            foreach (var where in new[] { Level.Swamp, Level.Titans }) if (bands[(int)where] == null && (where == Level.Swamp || where == Where)) TuneUp(where);
             float dt = Time.unscaledDeltaTime * .7f, duck = Feel.Paused ? .35f : 1f;
-            Fade(parts[0], Mathf.Lerp(.75f, .4f, Heat), dt * 1.2f);
-            Fade(parts[1], Mathf.Clamp01(Heat) * .8f, dt);
-            Fade(parts[2], Mathf.Clamp01(Heat) * .7f, dt);
-            Fade(parts[3], Mathf.Clamp01(Heat - 1f) * .55f, dt);
-            air.volume = Mathf.MoveTowards(air.volume, Sfx.Volume * .5f, dt);
             float pitch = Mathf.Lerp(.7f, 1f, Mathf.Clamp01(Time.timeScale * 1.4f + (Feel.Paused ? 1 : 0)));
-            foreach (var p in parts) p.pitch = Mathf.Lerp(p.pitch, pitch, dt * 8f);
-            void Fade(AudioSource s, float to, float step) => s.volume = Mathf.MoveTowards(s.volume, to * Volume * duck, step);
+            for (int b = 0; b < bands.Length; b++)
+            {
+                if (bands[b] is not { } parts) continue;
+                float on = b == (int)Where ? Volume * duck : 0;
+                Fade(parts[0], Mathf.Lerp(.75f, .4f, Heat) * on, dt * 1.2f);
+                Fade(parts[1], Mathf.Clamp01(Heat) * .8f * on, dt);
+                Fade(parts[2], Mathf.Clamp01(Heat) * .7f * on, dt);
+                Fade(parts[3], Mathf.Clamp01(Heat - 1f) * .55f * on, dt);
+                foreach (var p in parts) p.pitch = Mathf.Lerp(p.pitch, pitch, dt * 8f);
+            }
+            if (air) air.volume = Mathf.MoveTowards(air.volume, Sfx.Volume * .5f, dt);
+            static void Fade(AudioSource s, float to, float step) => s.volume = Mathf.MoveTowards(s.volume, to, step);
         }
 
-        void OnDestroy() { if (parts != null) foreach (var p in parts) if (p) Destroy(p.clip); if (air) Destroy(air.clip); }
+        void TuneUp(Level where)
+        {
+            var notes = scores[(int)where];
+            if (!notes.IsCompleted) return;
+            if (notes.IsFaulted) { Debug.LogException(notes.Exception); enabled = false; return; }
+            var parts = bands[(int)where] = new AudioSource[4];
+            double when = AudioSettings.dspTime + .15;
+            for (int i = 0; i < notes.Result.Length; i++)
+            {
+                var s = gameObject.AddComponent<AudioSource>();
+                s.clip = AudioClip.Create(i == 4 ? "Air" : (where == Level.Titans ? "March " : "Blues ") + i, notes.Result[i].Length, 1, Synth.Rate, false);
+                s.clip.SetData(notes.Result[i], 0);
+                s.loop = true; s.volume = 0; s.spatialBlend = 0; s.priority = 0;
+                s.PlayScheduled(when);
+                if (i < 4) parts[i] = s; else air = s;
+            }
+        }
+
+        void OnDestroy() { foreach (var parts in bands) if (parts != null) foreach (var p in parts) if (p) Destroy(p.clip); if (air) Destroy(air.clip); }
     }
 }

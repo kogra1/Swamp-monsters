@@ -4,25 +4,36 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
-    /// <summary>Builds the whole swamp from a seed: land, water, giants and what hangs between them, hazards and dressing.</summary>
-    public sealed class SwampWorld : MonoBehaviour
+    /// <summary>Where a run takes place.</summary>
+    public enum Level : byte { Swamp, Titans }
+
+    /// <summary>
+    /// Builds the whole swamp from a seed: land, water, giants and what hangs between them, hazards and dressing. What it
+    /// builds for the titans instead is in Town.
+    /// </summary>
+    public sealed partial class SwampWorld : MonoBehaviour
     {
         public static SwampWorld Current { get; private set; }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() => Current = null;
 
         /// <summary>Dry-ish land ends about here. Beyond it the bog gets deep.</summary>
-        public const float Radius = 46f;
+        public static float Radius => Current && Current.Level == Level.Titans ? TownRadius : 46f;
+        /// <summary>How far out somebody can go on this side before it turns them round.</summary>
+        public static float Edge(Vector3 at) => Current && Current.Level == Level.Titans ? TownEdge(new Vector2(at.x, at.z)) : Radius;
         public const float WaterLevel = 0f;
 
         /// <summary>A trunk or pillar: solid to bodies and to the wire.</summary>
         public struct Post { public Vector3 A, B; public float Radius; }
 
         public int Seed = 11;
+        public Level Level { get; private set; }
         public readonly List<Post> Posts = new();
         /// <summary>Somewhere to stand that is not the ground: the middle of its top, and how far out it goes.</summary>
         public struct Deck { public Vector3 At; public float Radius; }
         public readonly List<Deck> Decks = new();
         public readonly List<SulphurPool> Pools = new();
+        /// <summary>What can be brought down.</summary>
+        public readonly List<Frail> Frails = new();
         public Land Land { get; private set; }
         /// <summary>Where the player begins, and which way they look: between two of the stones, across the fire at the bones.</summary>
         public (Vector3 at, float yaw) Start { get; private set; }
@@ -38,10 +49,11 @@ namespace SwampMonsters
 
         float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
 
-        public static SwampWorld Build(int seed)
+        public static SwampWorld Build(int seed, Level level = Level.Swamp)
         {
-            var w = new GameObject("Swamp").AddComponent<SwampWorld>();
+            var w = new GameObject(level.ToString()).AddComponent<SwampWorld>();
             w.Seed = seed;
+            w.Level = level;
             w.Generate();
             return w;
         }
@@ -58,22 +70,35 @@ namespace SwampMonsters
             rng = new System.Random(Seed);
             noise = new Vector3(R(100, 900), R(100, 900), R(100, 900));
             Terra.WaterLevel = WaterLevel;
+            if (Level == Level.Titans) Town(); else Swamp();
+            foreach (var (key, s) in sectors)
+            {
+                Solid($"Scenery {key.Item1},{key.Item2}", s.solid.Build(), Look.Toon);
+                Solid($"Leaves {key.Item1},{key.Item2}", s.soft.Build(), Look.Leaves);
+            }
+        }
 
-            StakeOut();
-            PlacePools();
-            Land = new Land(75, 2f, Shape);
+        void Lay(int cells, float cell, Func<float, float, float> shape, Func<Vector3, Vector3, Color32> paint)
+        {
+            Land = new Land(cells, cell, shape);
             Terra.Height = Land.At;
             Terra.Steer = Steer;
             Terra.Clear = (from, to, girth) => paths.Clear(from, to, girth);
             Terra.Floor = Floor;
-            var ground = Solid("Ground", Land.ToMesh(GroundPaint), Look.Toon);
+            var ground = Solid("Ground", Land.ToMesh(paint), Look.Toon);
             ground.layer = Layers.Ground;
             ground.AddComponent<MeshCollider>().sharedMesh = ground.GetComponent<MeshFilter>().sharedMesh;
             heights = Land.ToTexture(out var rect);
             owned.Add(heights);
             Shader.SetGlobalTexture("_SwampLand", heights);
             Shader.SetGlobalVector("_SwampLandRect", rect);
+        }
 
+        void Swamp()
+        {
+            StakeOut();
+            PlacePools();
+            Lay(75, 2f, Shape, GroundPaint);
             BuildWater();
             Shrine();
             const float step = 6.2832f / Stones;
@@ -89,11 +114,6 @@ namespace SwampMonsters
             Puffcaps();
             Clutter();
             paths = new Paths(this);
-            foreach (var (key, s) in sectors)
-            {
-                Solid($"Scenery {key.Item1},{key.Item2}", s.solid.Build(), Look.Toon);
-                Solid($"Leaves {key.Item1},{key.Item2}", s.soft.Build(), Look.Leaves);
-            }
         }
 
         GameObject Solid(string name, Mesh mesh, Material mat)
@@ -111,6 +131,29 @@ namespace SwampMonsters
             var key = (Mathf.FloorToInt(p.x / 30f), Mathf.FloorToInt(p.z / 30f));
             if (!sectors.TryGetValue(key, out var s)) sectors[key] = s = (new MeshPaint(), new MeshPaint());
             return s;
+        }
+
+        /// <summary>A building is one object of its own, with everything it has to bump into underneath it.</summary>
+        internal void Finish(Transform home, MeshPaint paint)
+        {
+            var mesh = paint.Build(home.name);
+            if (!home.TryGetComponent<MeshFilter>(out var look))
+            {
+                look = home.gameObject.AddComponent<MeshFilter>();
+                home.gameObject.AddComponent<MeshRenderer>().sharedMaterial = Look.Toon;
+            }
+            look.sharedMesh = mesh;
+            owned.Add(mesh);
+        }
+
+        /// <summary>Forgets what somebody has just knocked down.</summary>
+        internal void Cleared(Frail it, List<int> posts, List<Deck> decks)
+        {
+            // Wires know a post by its place in the list, so the others stay where they are.
+            foreach (int i in posts) Posts[i] = new Post { A = Vector3.down * 999f, B = Vector3.down * 999f };
+            foreach (var d in decks) Decks.RemoveAll(k => k.At == d.At);
+            Physics.SyncTransforms();
+            paths?.Again(it.Foot, Mathf.Max(it.Size.x, it.Size.z) * .75f);
         }
 
         // ---- the big things ----
@@ -300,23 +343,23 @@ namespace SwampMonsters
             return false;
         }
 
-        internal void AddPost(Vector3 a, Vector3 b, float r, bool collide = true)
+        internal void AddPost(Vector3 a, Vector3 b, float r, bool collide = true, Transform home = null, int layer = Layers.World)
         {
             Posts.Add(new Post { A = a, B = b, Radius = r });
             if (!collide) return;
-            var go = new GameObject("Post") { layer = Layers.World };
-            go.transform.SetParent(transform, false);
+            var go = new GameObject("Post") { layer = layer };
+            go.transform.SetParent(home ? home : transform, false);
             go.transform.SetPositionAndRotation((a + b) * .5f, Quaternion.FromToRotation(Vector3.up, b - a));
             var c = go.AddComponent<CapsuleCollider>();
             c.radius = r; c.height = (b - a).magnitude + r * 2;
         }
 
         /// <summary>Something to bump into, or to hook, in exactly the shape that is drawn.</summary>
-        internal void Shell(ConvexPoly shape, Vector3 at, Quaternion turn, float scale, int layer)
+        internal void Shell(ConvexPoly shape, Vector3 at, Quaternion turn, float scale, int layer, Transform home = null)
         {
             if (!shells.TryGetValue(shape, out var mesh)) owned.Add(shells[shape] = mesh = shape.ToColliderMesh());
             var go = new GameObject("Shell") { layer = layer };
-            go.transform.SetParent(transform, false);
+            go.transform.SetParent(home ? home : transform, false);
             go.transform.SetPositionAndRotation(at, turn);
             go.transform.localScale = Vector3.one * scale;
             var c = go.AddComponent<MeshCollider>();
@@ -386,7 +429,6 @@ namespace SwampMonsters
         void Shrine()
         {
             var m = Sector(Vector3.zero).solid;
-            float y = Land.At(0, 0);
             Color32 stone = Paint.Hex(0xA39CA8), dark = Paint.Hex(0x6A6078);
             Func<Vector3, Vector3, Color32> paint = (n, p) => Paint.Vary(n.y > .6f ? Paint.Hex(0xBDB6A8) : p.y < .5f ? dark : stone, p, .09f);
             for (int i = 0; i < Stones; i++)
@@ -401,6 +443,15 @@ namespace SwampMonsters
                 m.Solid(slab, p, turn);
                 AddPost(p, p + turn * Vector3.up * tall * .85f, .4f);
             }
+            Fire();
+        }
+
+        void Fire()
+        {
+            var m = Sector(Vector3.zero).solid;
+            float y = Land.At(0, 0);
+            Color32 stone = Paint.Hex(0xA39CA8), dark = Paint.Hex(0x6A6078);
+            Func<Vector3, Vector3, Color32> paint = (n, p) => Paint.Vary(n.y > .6f ? Paint.Hex(0xBDB6A8) : p.y < .5f ? dark : stone, p, .09f);
             m.Anchor = Vector3.up * y;
             m.Solid(Hull.FromPoints(Shapes.Loft(8, new Ring(-.2f, 1.5f), new Ring(.16f, 1.35f)), paint), Vector3.up * y, Quaternion.identity);
             m.Solid(Hull.FromPoints(Shapes.Loft(6, new Ring(0, .3f), new Ring(.55f, .22f)), paint), Vector3.up * (y + .1f), Quaternion.identity);
@@ -507,6 +558,9 @@ namespace SwampMonsters
             foreach (var d in Decks) if (d.At.y > best && d.At.y < p.y + .5f && Maths.FlatDistance(d.At, p) < d.Radius) best = d.At.y;
             return best;
         }
+
+        /// <summary>How far it is from one place to another on foot, for something this wide. Tight spots count for more.</summary>
+        public float Walk(Vector3 from, Vector3 to, float girth) => paths.Walk(from, to, girth);
 
         // Legs need some room as well.
         bool Fits(Vector3 p, float girth) => paths.Roomy(p, girth) && paths.Roomy(p, 1.7f);

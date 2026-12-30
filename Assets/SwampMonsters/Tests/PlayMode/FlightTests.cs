@@ -78,16 +78,6 @@ namespace SwampMonsters.Tests
             Feel.Shakiness = shaky;
         }
 
-        static float Loudness(Sound s) => GameObject.Find("Sounds").GetComponentsInChildren<AudioSource>().Where(v => v.clip && v.clip.name == s.ToString()).Select(v => v.volume).DefaultIfEmpty(0).Max();
-
-        IEnumerator Ready()
-        {
-            Sfx.Warm();
-            Sfx.Volume = .8f;
-            for (int i = 0; i < 400; i++) { Sfx.Play(Sound.Tick, Vector3.zero); if (Loudness(Sound.Tick) > 0) yield break; yield return new WaitForSecondsRealtime(.02f); }
-            Assert.Fail("no sound");
-        }
-
         [UnityTest]
         public IEnumerator You_hear_the_gas_while_it_burns_and_the_wind_while_you_fly()
         {

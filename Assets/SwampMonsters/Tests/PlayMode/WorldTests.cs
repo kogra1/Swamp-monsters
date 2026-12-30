@@ -25,7 +25,7 @@ namespace SwampMonsters.Tests
             yield return null;
         }
 
-        static IEnumerable<Vector3> Grid(float radius, float step, float up)
+        internal static IEnumerable<Vector3> Grid(float radius, float step, float up)
         {
             for (float x = -radius; x <= radius; x += step)
                 for (float z = -radius; z <= radius; z += step)
@@ -33,7 +33,7 @@ namespace SwampMonsters.Tests
         }
 
         /// <summary>In how many of the eight directions there is something to hook well above this point. The drum helps with the aim, so near enough will do.</summary>
-        static int Hooks(Vector3 from)
+        internal static int Hooks(Vector3 from)
         {
             int found = 0;
             for (int way = 0; way < 8; way++)
@@ -160,7 +160,7 @@ namespace SwampMonsters.Tests
             var luck = new System.Random(seed); int count = kind == Beast.Grandfather ? 2 : 4;
             var all = Enumerable.Range(0, count).Select(_ => Waves.Arrive(kind, prey.At, luck)).ToList();
             var nearest = Enumerable.Repeat(99f, count).ToArray(); var from = all.Select(c => Maths.FlatDistance(c.Position, prey.At)).ToArray();
-            float enough = kind == Beast.Grandfather ? 9f : 6.5f, seconds = kind == Beast.Tick ? 14f : 24f;
+            float enough = kind == Beast.Grandfather ? 9f : 6.5f, seconds = kind == Beast.Tick ? 20f : 40f;      // long enough for one that was knocked over by another to get up again
             for (float t = 0; t < seconds && nearest.Any(d => d > enough); t += .5f)
                 yield return Simulate(.5f, () => { for (int i = 0; i < count; i++) if (all[i] && all[i].Core) nearest[i] = Mathf.Min(nearest[i], Maths.FlatDistance(all[i].Position, prey.At)); });
             Debug.Log($"{kind}: from {string.Join(", ", from.Select(d => d.ToString("0")))} m to {string.Join(", ", nearest.Select(d => d.ToString("0.0")))} m");

@@ -12,7 +12,9 @@ namespace SwampMonsters
         public const int Leaves = 12;
         /// <summary>The land itself. Everything that stands on it is <see cref="World"/>.</summary>
         public const int Ground = 13;
-        public const int Scenery = 1 << World, WorldMask = Scenery | 1 << Ground, MonsterMask = 1 << Monster, ScrapMask = 1 << Scrap, LeavesMask = 1 << Leaves;
+        /// <summary>What people have put up. It is in the way like everything else, until somebody big enough walks through it.</summary>
+        public const int Frail = 14;
+        public const int Scenery = 1 << World | 1 << Frail, WorldMask = Scenery | 1 << Ground, MonsterMask = 1 << Monster, ScrapMask = 1 << Scrap, LeavesMask = 1 << Leaves;
         public const int Hittable = MonsterMask | ScrapMask;
         public const int Solid = WorldMask | MonsterMask | ScrapMask;
 
@@ -74,6 +76,17 @@ namespace SwampMonsters
         Vector3 Velocity { get; }
         bool Alive { get; }
         void Hurt(float damage, Vector3 push, string by);
+    }
+
+    /// <summary>Prey small enough to be picked up.</summary>
+    public interface IHandful : IPrey
+    {
+        /// <summary>Whoever has it in their hand.</summary>
+        Titan Holder { get; }
+        /// <returns>False if there is no catching it just now.</returns>
+        bool Seize(Titan by);
+        /// <summary>Lets it go, at this speed.</summary>
+        void Release(Vector3 velocity);
     }
 
     public static class Prey

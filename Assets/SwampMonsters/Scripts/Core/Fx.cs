@@ -12,7 +12,7 @@ namespace SwampMonsters
         static FxHost Host => host ? host : host = new GameObject("Effects").AddComponent<FxHost>();
 
         static float hissed, thudded;
-        static readonly Color32 Sand = Paint.Hex(0xE8D3A0), Smoke = Paint.Hex(0x6E5A80), Mud = Paint.Hex(0x6B4F4A), Spark = Paint.Hex(0xFFE27A), White = Paint.Hex(0xFFFDEB);
+        static readonly Color32 Sand = Paint.Hex(0xE8D3A0), Smoke = Paint.Hex(0x6E5A80), Mud = Paint.Hex(0x6B4F4A), Spark = Paint.Hex(0xFFE27A), White = Paint.Hex(0xFFFDEB), Chalk = Paint.Hex(0xE6D2B0, .3f), Haze = Paint.Hex(0xA58E93, .25f);
 
         public static void Clear() { if (host) host.Clear(); }
 
@@ -65,6 +65,9 @@ namespace SwampMonsters
 
         /// <summary>One breath of steam out of the bottles.</summary>
         public static void Steam(Vector3 at, Vector3 move) => Host.Add(FxHost.Kind.Puff, at, move + Random.insideUnitSphere * 1.2f, Random.Range(.09f, .2f), Random.Range(.3f, .6f), White);
+
+        /// <summary>A cloud of it, as big as you like.</summary>
+        public static void Puff(Vector3 at, Vector3 move, float size, float life) => Host.Add(FxHost.Kind.Puff, at, move, size, life * Random.Range(.8f, 1.25f), White);
 
         static readonly Color32[] leaf = { Paint.Hex(0x8DA03E), Paint.Hex(0x5F8F52), Paint.Hex(0xC98A35), Paint.Hex(0xB5562E) };
 
@@ -124,6 +127,21 @@ namespace SwampMonsters
                     Host.Add(FxHost.Kind.Puff, p, way * (radius * Random.Range(1.4f, 2.2f)) + Vector3.up * .8f, Random.Range(.16f, .34f) * (1f + power * .5f), Random.Range(.4f, .7f), Paint.Vary(Sand, way, .1f));
                     Host.Add(FxHost.Kind.Chip, p, way * 2.4f + Vector3.up * Random.Range(3f, 7f), Random.Range(.04f, .11f), 1.4f, Paint.Vary(Mud, way, .15f));
                 }
+            }
+        }
+
+        /// <summary>Something built coming down: dust that rolls out along the ground, and more that stands over the place for a while.</summary>
+        public static void Collapse(Vector3 at, float wide, float high)
+        {
+            float big = Mathf.Clamp(wide * .2f, .3f, 1.3f);
+            int n = Mathf.RoundToInt(Mathf.Lerp(8f, 84f, Mathf.InverseLerp(1f, 9f, high)));
+            for (int i = 0; i < n; i++)
+            {
+                var way = Quaternion.Euler(0, Random.value * 360f, 0) * Vector3.forward;
+                bool low = i % 2 == 0;
+                var p = at + way * (wide * Random.Range(.2f, 1f)) + Vector3.up * (low ? .6f * big : Random.Range(.15f, 1f) * high);
+                Host.Add(FxHost.Kind.Puff, p, way * Random.Range(2f, low ? 8f : 3.5f) + Vector3.up * Random.Range(-.5f, 2.2f), Random.Range(.7f, 2.1f) * big, Random.Range(.9f, 2.6f), Paint.Vary(i % 4 == 0 ? Haze : Chalk, way * i, .08f));
+                if (low) Host.Add(FxHost.Kind.Chip, p + Vector3.up * high * .4f, way * Random.Range(2f, 9f) + Vector3.up * Random.Range(1f, 7f), Random.Range(.06f, .2f) * (.5f + big), 1.8f, Paint.Vary(Mud, way, .2f));
             }
         }
 

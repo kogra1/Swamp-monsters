@@ -13,6 +13,12 @@ namespace SwampMonsters
         public bool Aftershock;
         // Sword
         public float BladePower = 1f, BladeReach = 1f, FocusTime = 1f;
+        // Against giants
+        public float Momentum = 1f, Stun = 1f, Slip = 1f;
+        /// <summary>How much a cut neck heals. It fills the tank as well.</summary>
+        public float SecondWind;
+        // Flying
+        public float Reel = 1f, Thrust = 1f;
         // Wire
         public float WireForce = 1f, SawRate = 1f, WireHeat = 0f;
         public int Ties = 3;

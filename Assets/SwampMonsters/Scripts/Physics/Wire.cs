@@ -62,7 +62,8 @@ namespace SwampMonsters
         public bool Live => !ending;
         public bool Latched => Hook.Hold == Hold.Stuck;
         /// <summary>Fixed to scenery, or to something as good as fixed.</summary>
-        public bool Grapple => Latched && (!Hook.On || Hook.On.Body.isKinematic);
+        public bool Grapple => Latched && (!Hook.On || Hook.On.Body.isKinematic || Huge(Hook.On));
+        static bool Huge(Chunk c) => c.Owner && c.Owner.Giant;
         /// <summary>True while it is the player who is being pulled along, and not the catch.</summary>
         public bool Hauling => Reeling && Latched && Tail.Hold == Hold.Hand && (Grapple || (Heavy && Player.Current && !Player.Current.Grounded));
         bool Heavy => Hook.On && (Hook.On.Owner ? Hook.On.Owner.TotalMass : Hook.On.Body.mass) > HeavyMass;
@@ -142,7 +143,7 @@ namespace SwampMonsters
         {
             Sfx.Play(Sound.Twang, solver.Points[solver.Count / 2], .6f, .9f);
             if (Grapple && holder && Player.Current) Player.Current.Hop(5.5f);
-            if (Caught && solver.PathLength > solver.RestLength * .9f) Caught.Stagger(Mathf.Clamp(60f / Caught.TotalMass, .12f, .6f));
+            if (Caught && !Caught.Giant && solver.PathLength > solver.RestLength * .9f) Caught.Stagger(Mathf.Clamp(60f / Caught.TotalMass, .12f, .6f));
         }
 
         public void Release()
@@ -165,6 +166,13 @@ namespace SwampMonsters
                 Fx.Sparks(w.Hook.World, Vector3.up, 16);
                 w.Release();
             }
+        }
+
+        /// <summary>Lets go wherever a hook was in something that is coming down.</summary>
+        public static void LetGo(Frail it)
+        {
+            for (int i = All.Count - 1; i >= 0; i--) if (In(All[i].Hook) || In(All[i].Tail)) All[i].Release();
+            bool In(in End e) => e.Hold == Hold.Stuck && ReferenceEquals(e.On, null) && it.Holds(e.Local);
         }
 
         // One half of a cut chunk keeps the component. If our hook was in the other half, move with it.
@@ -266,7 +274,7 @@ namespace SwampMonsters
 
             // How far they look away from the hook decides how fast the drum winds. It picks up speed from however fast they
             // are coming already, or every catch would be a jerk.
-            float want = (Boosted ? GasSpeed : HaulSpeed) * Winding;
+            float want = (Boosted ? GasSpeed : HaulSpeed) * Winding * Perks.Now.Reel;
             // A swing that would go through the ground is taken in until it does not.
             want = Mathf.Max(want, Mathf.Min(12f, (Terra.At(me) + Clearance - (Bend.y - free)) * 4f));
             if (path < Arrived) want = 0;
@@ -281,7 +289,8 @@ namespace SwampMonsters
             rigid.Clear();
             int np = 0;
             AddPoint(holder, holder.worldCenterOfMass, way, ref np, true);
-            if (Hook.On) Load(Hook.On, Hook.World, ((span.Corners.Count > 0 ? span.Corners[0] : me) - Hook.World).normalized, HaulForce, ref np);
+            var pull = ((span.Corners.Count > 0 ? span.Corners[0] : me) - Hook.World).normalized;
+            if (Hook.On && Huge(Hook.On)) Lean(Hook.On, pull, ref np); else if (Hook.On) Load(Hook.On, Hook.World, pull, HaulForce, ref np);
             Tension = Pulley.Solve(bodies, rigid.Count, points, np, path - rest, reel, dt, HaulForce);
             Apply();
             if (Tension > 1f && Player.Current && holder == Player.Current.Body) { Player.Current.WireLoad = Tension; Carry(way, dt); }
@@ -423,6 +432,7 @@ namespace SwampMonsters
             if (Tension < 1f) return;
             for (int i = 0; i < rigid.Count; i++)
             {
+                if (bodies[i].InvMass <= Rooted) continue;
                 rigid[i].AddForce(bodies[i].Impulse, ForceMode.Impulse);
                 if (rigid[i] != holder) rigid[i].AddTorque(bodies[i].AngularImpulse, ForceMode.Impulse);
             }
@@ -443,6 +453,18 @@ namespace SwampMonsters
                 AddPoint(owner.Core.Body, Vector3.Lerp(owner.Core.Centre, at, .12f), pull * (1f - share), ref np);
             }
             else AddPoint(c.Body, at, pull, ref np);
+        }
+
+        const float Rooted = 1e-6f;
+
+        // Hanging on a giant is like hanging on a tree that walks about. It moves you, and you do not move it.
+        void Lean(Chunk c, Vector3 pull, ref int np)
+        {
+            Caught = c.Owner;
+            AddPoint(c.Body, c.Centre, pull, ref np, true);
+            int i = rigid.IndexOf(c.Body);
+            bodies[i].InvMass = Rooted;
+            bodies[i].Velocity = c.Body.GetPointVelocity(Hook.World);
         }
 
         void AddPoint(Rigidbody rb, Vector3 at, Vector3 pull, ref int np, bool noSpin = false)

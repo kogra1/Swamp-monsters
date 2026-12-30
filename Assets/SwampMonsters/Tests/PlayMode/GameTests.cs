@@ -8,11 +8,11 @@ using UnityEngine.UI;
 namespace SwampMonsters.Tests
 {
     /// <summary>The whole game, from the title screen on, played through the same controls a person uses.</summary>
-    public class GameTests : Arena
+    public abstract class InGame : Arena
     {
-        Game game;
+        protected Game game;
 
-        IEnumerator Open(bool begin = true, int seed = 11)
+        protected IEnumerator Open(bool begin = true, int seed = 11)
         {
             Object.Destroy(GameObject.Find("TestFloor"));
             Game.Remembers = false;
@@ -28,15 +28,15 @@ namespace SwampMonsters.Tests
             yield return Simulate(.05f);        // one frame may be over before physics has taken a step
         }
 
-        static void KillAll() { foreach (var c in Creature.All.ToArray()) c.Die(Source.Impact); }
+        protected static void KillAll() { foreach (var c in Creature.All.ToArray()) c.Die(Source.Impact); }
 
-        IEnumerator Until(System.Func<bool> done, float most, string what)
+        protected IEnumerator Until(System.Func<bool> done, float most, string what)
         {
             for (float t = 0; t < most; t += .1f) { if (done()) yield break; yield return Simulate(.1f); }
             Assert.Fail($"gave up waiting for {what}: {game.Now}, {game.Remaining} left");
         }
 
-        IEnumerator FinishWave()
+        protected IEnumerator FinishWave()
         {
             yield return Until(() => game.Now == Game.Phase.Fight, 6, "the fight");
             game.Wave.Queue.Clear();
@@ -44,6 +44,30 @@ namespace SwampMonsters.Tests
             yield return Until(() => game.Now == Game.Phase.Choose, 12, "the idols");
         }
 
+        /// <summary>Draws the interface as it would look in windows of several shapes, and checks that all of it is on the screen.</summary>
+        protected void Fits(string what)
+        {
+            foreach (var window in new Vector2[] { new(1920, 1080), new(2560, 1080), new(1280, 1024), new(900, 900), new(600, 900) })
+            {
+                using var drawn = new VertexHelper();
+                var pen = new Pen { To = drawn };
+                pen.Fit(new Rect(Vector2.zero, window));
+                game.Hud.Draw(pen);
+                Assert.Greater(drawn.currentVertCount, 50, what);
+                var v = new UIVertex(); float left = 0, right = 0, down = 0, up = 0;
+                for (int i = 0; i < drawn.currentVertCount; i++)
+                {
+                    drawn.PopulateUIVertex(ref v, i);
+                    left = Mathf.Max(left, -v.position.x); right = Mathf.Max(right, v.position.x - window.x); down = Mathf.Max(down, -v.position.y); up = Mathf.Max(up, v.position.y - window.y);
+                }
+                Assert.Less(Mathf.Max(left, right, down, up), 1f, $"{what} in a window of {window.x} by {window.y}: over the edge by {left:0} left, {right:0} right, {down:0} below, {up:0} above");
+            }
+        }
+    }
+
+    /// <summary>The swamp, from its title screen on.</summary>
+    public class GameTests : InGame
+    {
         [UnityTest]
         public IEnumerator From_the_title_to_the_second_wave()
         {
@@ -92,8 +116,9 @@ namespace SwampMonsters.Tests
             }
             for (int round = 0; round < 3; round++)
             {
+                // Those who are there from the start have to be clear of everything. Later ones turn up anywhere, and what matters then is their bodies: legs and heads go through things anyway.
                 foreach (var c in Creature.All)
-                    foreach (var p in c.Parts)
+                    foreach (var p in c.Parts.Where(p => round == 0 || p == c.Core))
                         foreach (var it in Physics.OverlapBox(p.Shell.bounds.center, p.Shell.bounds.extents, Quaternion.identity, Layers.Scenery, QueryTriggerInteraction.Ignore))
                             Assert.IsFalse(Physics.ComputePenetration(p.Shell, p.transform.position, p.transform.rotation, it, it.transform.position, it.transform.rotation, out _, out float deep) && deep > .1f, $"{c.Title} in {it.name} at {c.Position}");
                 // Whoever comes next.
@@ -200,26 +225,6 @@ namespace SwampMonsters.Tests
             game.Me.Controls.Scripted = true;
             yield return Simulate(.5f);
             Assert.AreEqual(1f, Time.timeScale); Assert.Greater(Time.time, when); Assert.IsTrue(game.Me.Active);
-        }
-
-        /// <summary>Draws the interface as it would look in windows of several shapes, and checks that all of it is on the screen.</summary>
-        void Fits(string what)
-        {
-            foreach (var window in new Vector2[] { new(1920, 1080), new(2560, 1080), new(1280, 1024), new(900, 900), new(600, 900) })
-            {
-                using var drawn = new VertexHelper();
-                var pen = new Pen { To = drawn };
-                pen.Fit(new Rect(Vector2.zero, window));
-                game.Hud.Draw(pen);
-                Assert.Greater(drawn.currentVertCount, 50, what);
-                var v = new UIVertex(); float left = 0, right = 0, down = 0, up = 0;
-                for (int i = 0; i < drawn.currentVertCount; i++)
-                {
-                    drawn.PopulateUIVertex(ref v, i);
-                    left = Mathf.Max(left, -v.position.x); right = Mathf.Max(right, v.position.x - window.x); down = Mathf.Max(down, -v.position.y); up = Mathf.Max(up, v.position.y - window.y);
-                }
-                Assert.Less(Mathf.Max(left, right, down, up), 1f, $"{what} in a window of {window.x} by {window.y}: over the edge by {left:0} left, {right:0} right, {down:0} below, {up:0} above");
-            }
         }
 
         [UnityTest]

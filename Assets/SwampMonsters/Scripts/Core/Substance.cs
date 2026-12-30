@@ -15,6 +15,8 @@ namespace SwampMonsters
         /// <summary>Multiplier on hammer and impact damage.</summary>
         public float Brittleness = 1f;
         public bool Hard;
+        /// <summary>Boils away once it has come off, instead of sinking into the mud.</summary>
+        public bool Boils;
         public Color32 Goo = new(255, 90, 110, 255);
         public CutStyle Inside = CutStyle.Default;
 

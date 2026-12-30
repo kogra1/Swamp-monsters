@@ -12,6 +12,8 @@ namespace SwampMonsters
         const float HoldTime = .2f, FullCharge = .7f;
         const float SweepImpulse = 950f, TopSpeed = 19f, SweepDamage = 26f;
         const float SlamDamage = 85f, QuakeDamage = 16f;
+        /// <summary>How long a swing is good for sending a stone back, and how near it has to be.</summary>
+        const float BatTime = .25f, BatReach = 3.8f;
 
         public override string Title => "HAMMER";
         public override Pose Rest => Motion.Grip(new Vector3(.4f, -.42f, .66f), new Vector3(-.17f, .93f, .36f), new Vector3(-.12f, -.3f, 1));
@@ -23,7 +25,7 @@ namespace SwampMonsters
         static readonly Pose Raised = Motion.Grip(new Vector3(.24f, .02f, .5f), new Vector3(-.06f, .9f, -.3f), new Vector3(0, .3f, .95f));
         static readonly Pose Down = Motion.Grip(new Vector3(.12f, -.36f, .74f), new Vector3(-.05f, -.12f, .98f), new Vector3(0, -.98f, -.12f));
 
-        float held, queued = -9, fallingSince, top;
+        float held, queued = -9, fallingSince, top, batting;
         bool down, plunging;
 
         /// <summary>0 to 1.</summary>
@@ -33,6 +35,7 @@ namespace SwampMonsters
         public override void Tick(Controls c, float dt)
         {
             if (c.Fire) queued = Time.time;
+            if (Time.time < batting && Time.time > batting - BatTime + .03f) Bat();
             if (plunging) { Plunge(); return; }
             if (!down && !Busy && Time.time - queued < .25f) { down = true; held = 0; queued = -9; }
             if (!down) return;
@@ -44,7 +47,7 @@ namespace SwampMonsters
             if (held <= HoldTime) Sweep(); else Slam();
         }
 
-        public override void Cancel() { down = plunging = false; queued = -9; }
+        public override void Cancel() { down = plunging = false; queued = -9; batting = 0; }
 
         /// <summary>Where the hammer is while the button is down.</summary>
         public Pose Hold()
@@ -63,7 +66,19 @@ namespace SwampMonsters
         void Sweep()
         {
             Sfx.Play(Sound.Whoosh, Me.Position, .9f, .75f);
+            batting = Time.time + BatTime;
             Motion.Start().To(Wind, .06f, Ease.Out).To(Across, .07f, Ease.In, SweepHit).To(Through, .09f, Ease.Out).To(Rest, .27f);
+        }
+
+        /// <summary>Things that are thrown at you can be sent back.</summary>
+        void Bat()
+        {
+            Vector3 eye = Me.Eye.transform.position, aim = Me.Aim;
+            if (!Boulder.Return(eye, aim, BatReach)) return;
+            batting = 0;
+            Fx.Star(eye + aim * 1.6f, 1.5f);
+            Feel.Stop(.09f); Feel.Shake(.6f); Feel.Punch(-7f);
+            Sfx.Play(Sound.Clang, eye + aim, 1f, .5f); Sfx.Play(Sound.Thud, eye + aim, 1f, .8f);
         }
 
         /// <summary>
@@ -92,19 +107,23 @@ namespace SwampMonsters
             var done = new HashSet<Creature>();
             bool heavy = false;
             int hits = 0;
-            foreach (var s in InFront(1.65f, 1.35f, 62f).ToArray())
+            var there = InFront(1.65f, 1.35f, 62f).ToArray();
+            // Giants are hard to judge the distance of.
+            if (there.Length == 0) there = InFront(2.4f, 1.9f, 50f).FindAll(s => s.Chunk.Owner && s.Chunk.Owner.Giant).ToArray();
+            foreach (var s in there)
             {
-                if (!s.Chunk || s.Chunk.Health <= 0) continue;
+                if (!s.Chunk || s.Chunk.Health <= 0 || s.Chunk.TryGetComponent<Boulder>(out _)) continue;
                 var owner = s.Chunk.Owner;
                 if (owner)
                 {
                     if (!done.Add(owner)) continue;
                     float speed = Mathf.Min(TopSpeed * Mathf.Sqrt(Perks.Now.SweepForce), force / owner.TotalMass);
                     heavy |= owner.TotalMass > 150f;
-                    owner.Stagger(.45f + speed * .075f);
+                    // A knock on the head is worth more, and so is one with a run-up.
+                    owner.Stagger((.45f + speed * .075f) * (owner.Giant ? Rush(s.Chunk) * Perks.Now.Stun * (s.Chunk.Role == Role.Head ? 1.7f : 1f) : 1f));
                     if (owner.Core && speed > 6f) owner.Core.Body.AddForce(-owner.Core.Body.linearVelocity * .7f, ForceMode.VelocityChange);
                     owner.Fling((owner.Floats ? Volley(aim, owner) : way) * speed, Source.Hammer);
-                    s.Chunk.Hit(new Blow { Point = s.Point, Direction = way, Damage = SweepDamage, Push = Mathf.Min(120f, s.Chunk.Body.mass * 5f), By = Source.Hammer });
+                    s.Chunk.Hit(new Blow { Point = s.Point, Direction = way, Damage = SweepDamage * Rush(s.Chunk), Push = Mathf.Min(120f, s.Chunk.Body.mass * 5f), By = Source.Hammer });
                 }
                 else
                 {
@@ -134,7 +153,7 @@ namespace SwampMonsters
         void Slam()
         {
             power = Mathf.Clamp01((held - HoldTime) / FullCharge);
-            if (!Me.Grounded)
+            if (!Me.Grounded && !Me.Holder)
             {
                 plunging = true;
                 fallingSince = Time.time;
@@ -222,7 +241,7 @@ namespace SwampMonsters
                 // The ground can only shake what is standing on it.
                 if (c.Shell.bounds.min.y - at.y > .8f || !done.Add(owner)) continue;
                 float light = Mathf.Clamp(150f / owner.TotalMass, .16f, 1f), lift = Mathf.Lerp(.45f, 1f, k) * bonus;
-                owner.Stagger(Mathf.Lerp(.7f, 1.7f, k) * (.6f + near * .5f) * Mathf.Lerp(.55f, 1f, light));
+                owner.Stagger(Mathf.Lerp(.7f, 1.7f, k) * (.6f + near * .5f) * Mathf.Lerp(.55f, 1f, light) * (owner.Giant ? Perks.Now.Stun : 1f));
                 owner.Fling((Vector3.up * (4.5f + 5f * near) + away.normalized * 2.4f) * (light * lift), Source.Hammer);
                 owner.Drain(QuakeDamage * lift * (.4f + near * .6f), Source.Hammer);
                 if (owner && owner.Core) owner.Core.Flash(.7f);

@@ -18,11 +18,21 @@ namespace SwampMonsters
             public Vector3 Foot, FootVelocity, From, To;
             public float Phase;
             public bool Stepping, Bearing;
+            /// <summary>In the air on purpose: the brain says where the foot is, not the stride.</summary>
+            public bool Held;
+            /// <summary>What it stands on, for those with something on the end of the leg.</summary>
+            public Chunk Shoe;
+            /// <summary>Good enough to stand on.</summary>
+            public bool Able => Limb.Whole && (Shoe is null || (Shoe && Shoe.Owner && Shoe.Owner == Limb.Upper.Owner));
         }
 
         protected readonly List<Leg> Legs = new();
         protected float StandHeight = 1f, WalkSpeed = 3f, TurnRate = 140f, StepTime = .28f, StepHeight = .35f, Stride = .7f;
         protected float LegHertz = 6f, Accel = 14f, Balance = 1f, KneeLift = 1.2f;
+        /// <summary>How far off the ground the end of a leg stays, to leave room for a foot.</summary>
+        protected float Ankle;
+        /// <summary>Which way it leans of its own accord. Flat, and about 1 for as far as it goes.</summary>
+        protected Vector3 Tilt;
         /// <summary>The hardest a leg can pull its foot along, in m/s². Hold it back with more than this and it stumbles.</summary>
         protected float LegPower = 220f;
         /// <summary>Fewer working legs than this and it cannot stand.</summary>
@@ -31,6 +41,10 @@ namespace SwampMonsters
         protected bool Skitters;
         /// <summary>How wide a berth it gives trees.</summary>
         protected float Girth = 1f;
+        /// <summary>How far ahead of itself it puts a foot at most, however fast it is going.</summary>
+        protected float Lead = 1000f;
+        /// <summary>How hard it digs its heels in when it is going much faster than it can walk, in m/s².</summary>
+        protected float Brake;
         /// <summary>Set while galloping: the body carries its own weight, and the legs only have to look busy.</summary>
         protected bool Gallop;
         /// <summary>Legs a tight wire has to hold together before it goes down.</summary>
@@ -54,23 +68,24 @@ namespace SwampMonsters
         protected bool aloft;
         float onBack;
 
-        protected Leg AddLeg(Chunk body, Vector3 socket, Vector3 rest, Mold upper, Mold lower, float l1, float l2, Substance made, float health, int gang)
+        protected Leg AddLeg(Chunk body, Vector3 socket, Vector3 rest, Mold upper, Mold lower, float l1, float l2, Substance made, float health, int gang, float usable = .7f)
         {
             var t = body.transform;
             var hip = t.TransformPoint(socket);
             var foot = t.TransformPoint(new Vector3(rest.x, 0, rest.z));
-            foot.y = Floor(foot);
+            foot.y = Floor(foot) + Ankle;
             Limb.Pose(hip, foot, Pole(t, rest), l1, l2, out var knee, out var ru, out var rl);
             var leg = new Leg
             {
-                Limb = new Limb(body, socket, Add(upper, hip, ru, made, Role.Limb, health), Add(lower, knee, rl, made, Role.Limb, health), l1, l2),
+                Limb = new Limb(body, socket, Add(upper, hip, ru, made, Role.Limb, health), Add(lower, knee, rl, made, Role.Limb, health), l1, l2, usable),
                 Rest = rest, Gang = gang, Foot = foot,
             };
             Legs.Add(leg);
             return leg;
         }
 
-        Vector3 Pole(Transform body, Vector3 rest) => body.TransformDirection(new Vector3(rest.x, 0, rest.z).normalized) + Vector3.up * KneeLift;
+        /// <summary>Which way its knees point.</summary>
+        protected virtual Vector3 Pole(Transform body, Vector3 rest) => body.TransformDirection(new Vector3(rest.x, 0, rest.z).normalized) + Vector3.up * KneeLift;
 
         protected float Floor(Vector3 p)
         {
@@ -90,7 +105,7 @@ namespace SwampMonsters
             bool airborne = Time.time < AirborneUntil;
 
             WorkingLegs = 0;
-            foreach (var l in Legs) if (l.Limb.Whole) WorkingLegs++;
+            foreach (var l in Legs) if (l.Able) WorkingLegs++;
 
             bool limp = Strength < .06f;
             bool trying = !limp && CanStand && !airborne;
@@ -112,7 +127,7 @@ namespace SwampMonsters
                 // Up on a platform there is nothing to go round, but there is an edge.
                 if (Terra.Floor(t.position + Drive.normalized * .8f) < Terra.Floor(t.position) - 1f && !(Target is { } low && low.Position.y < t.position.y - 1f)) Drive = Vector3.zero;
             }
-            else if (trying && !Gallop)
+            else if ((trying || Crawling) && !Gallop)
             {
                 var straight = Drive;
                 Drive = Terra.Steer(t.position, Drive, Girth);
@@ -120,7 +135,7 @@ namespace SwampMonsters
                 if (Target is { } prey && Maths.FlatDistance(prey.Position, t.position) > 7f && Vector3.Angle(straight, Drive) > 40f) Facing = Drive.normalized;
             }
             // On its feet, only its body minds the trees: the legs would catch on every stump. Thrown or dragged, all of it does.
-            Squeeze(trying && !Gallop && Time.time - WiredAt > .5f ? Pass.Limbs : Pass.Nothing, Drive);
+            Squeeze(Passing(trying && !Gallop && Time.time - WiredAt > .5f), Drive);
             Step(dt, velocity, trying);
 
             // How many legs are really holding weight: foot near where it was planted, and near the ground.
@@ -130,7 +145,7 @@ namespace SwampMonsters
             foreach (var l in Legs)
             {
                 l.Bearing = false;
-                if (!l.Limb.Whole) { lean += t.TransformDirection(l.Rest.normalized); continue; }
+                if (!l.Able) { lean += t.TransformDirection(l.Rest.normalized); continue; }
                 if (!trying) continue;
                 if (Gallop && t.position.y - Floor(t.position) < StandHeight * 1.35f) { l.Bearing = true; bearing++; floor += Floor(t.position); continue; }
                 if (l.Stepping) continue;
@@ -140,7 +155,7 @@ namespace SwampMonsters
                 if (!reaches || (tip - l.Foot).sqrMagnitude > slack * slack * 1.6f) continue;
                 l.Bearing = true;
                 bearing++;
-                floor += l.Foot.y;
+                floor += l.Foot.y - Ankle;
             }
             floor = bearing > 0 ? floor / bearing : Floor(t.position);
             Standing = trying && bearing >= Mathf.Max(1, LegsNeeded / 2) && t.up.y > .3f;
@@ -154,7 +169,8 @@ namespace SwampMonsters
 
                 // On a tight wire the feet skid. Bracing with all its strength, a big one could hardly be shifted at all.
                 float brace = Time.time - WiredAt < .12f ? 2.6f : 7f;
-                var push = Vector3.ClampMagnitude((Drive - velocity) * brace, Accel) * (share * Strength);
+                float most = velocity.sqrMagnitude > 2.25f * WalkSpeed * WalkSpeed ? Mathf.Max(Accel, Brake) : Accel;
+                var push = Vector3.ClampMagnitude((Drive - velocity) * brace, most) * (share * Strength);
                 body.AddForce(push * TotalMass);
                 Balancing(body, t, lean, push, share);
             }
@@ -166,7 +182,7 @@ namespace SwampMonsters
                 var foot = l.Foot;
                 if (!trying) foot = Flail(t, l, airborne);
                 l.Limb.Stretch(foot, Pole(t, l.Rest), LegHertz * Mathf.Lerp(.35f, 1f, Strength));
-                if (trying && l.Limb.Whole) l.Limb.Haul(foot, l.FootVelocity, 4.8f, LegPower * Strength);
+                if (trying && l.Able) l.Limb.Haul(foot, l.FootVelocity, 4.8f, LegPower * Strength);
             }
         }
 
@@ -175,7 +191,7 @@ namespace SwampMonsters
             // It lifts its front to a bank before it gets there, or it would only push its nose into it.
             var next = t.position + Vector3.ClampMagnitude(Drive, 1f) * (Girth * .8f);
             var slope = aloft ? Vector3.zero : Terra.Normal(t.position) + Terra.Normal(next) - Vector3.up * 2f;
-            var want = (Vector3.up + lean * .3f + push * .012f + slope * .4f).normalized;
+            var want = (Vector3.up + lean * .3f + push * .012f + slope * .4f + Tilt).normalized;
             var tilt = Vector3.Cross(t.up, want);
             float angle = Mathf.Asin(Mathf.Clamp(tilt.magnitude, 0, 1));
             if (Vector3.Dot(t.up, want) < 0) angle = Mathf.PI - angle;
@@ -199,7 +215,7 @@ namespace SwampMonsters
             float worst = Stride * (Drive.sqrMagnitude > .1f || velocity.sqrMagnitude > .3f ? 1f : .45f);
             foreach (var l in Legs)
             {
-                if (l.Stepping || !l.Limb.Whole) continue;
+                if (l.Stepping || !l.Able) continue;
                 float off = Maths.FlatDistance(l.Foot, Home(l, velocity));
                 bool torn = (l.Limb.SocketWorld - l.Foot).magnitude > l.Limb.Reach * .98f;
                 if (torn) { Begin(l, velocity); continue; }
@@ -207,12 +223,13 @@ namespace SwampMonsters
             }
             if (moving < 0 && next >= 0)
                 foreach (var l in Legs)
-                    if (l.Gang == next && !l.Stepping && l.Limb.Whole && Maths.FlatDistance(l.Foot, Home(l, velocity)) > Stride * .2f) Begin(l, velocity);
+                    if (l.Gang == next && !l.Stepping && l.Able && Maths.FlatDistance(l.Foot, Home(l, velocity)) > Stride * .2f) Begin(l, velocity);
 
             foreach (var l in Legs)
             {
                 l.FootVelocity = Vector3.zero;
                 if (!l.Stepping) continue;
+                if (l.Held) { l.FootVelocity = (l.Foot - l.From) / dt; l.From = l.Foot; continue; }
                 var before = l.Foot;
                 l.Phase += dt / StepTime;
                 if (l.Phase < .6f) l.To = Home(l, velocity);
@@ -226,22 +243,28 @@ namespace SwampMonsters
             }
         }
 
-        static void Begin(Leg l, Vector3 velocity) { l.Stepping = true; l.Phase = 0; l.From = l.Foot; }
+        static void Begin(Leg l, Vector3 velocity) { l.Stepping = true; l.Held = false; l.Phase = 0; l.From = l.Foot; }
 
         protected Vector3 Home(Leg l, Vector3 velocity)
         {
             var t = Core.transform;
             var yaw = Quaternion.LookRotation(t.forward.Flat().sqrMagnitude > .01f ? t.forward.Flat() : Facing);
-            var p = t.position + yaw * new Vector3(l.Rest.x, 0, l.Rest.z) + velocity * (StepTime * .9f);
-            p.y = Floor(p);
+            var p = t.position + yaw * new Vector3(l.Rest.x, 0, l.Rest.z) + Vector3.ClampMagnitude(velocity * (StepTime * .9f), Lead);
+            p.y = Floor(p) + Ankle;
             return p;
         }
+
+        /// <summary>How much of it the scenery lets through.</summary>
+        protected virtual Pass Passing(bool striding) => striding ? Pass.Limbs : Pass.Nothing;
 
         protected virtual void Footfall(Leg l)
         {
             if (Terra.IsWet(l.Foot)) Fx.Ripple(l.Foot, .3f + TotalMass * .002f);
-            Sfx.Play(Sound.Step, l.Foot, Mathf.Clamp(TotalMass / 260f, .08f, 1f), Mathf.Clamp(1.9f - TotalMass / 260f, .5f, 1.8f));
+            Tread(l);
         }
+
+        /// <summary>What a foot sounds like when it comes down.</summary>
+        protected virtual void Tread(Leg l) => Sfx.Play(Sound.Step, l.Foot, Mathf.Clamp(TotalMass / 260f, .08f, 1f), Mathf.Clamp(1.9f - TotalMass / 260f, .5f, 1.8f));
 
         // Kicks off and goes round in the air about its long side, which needs the least room, to land on its feet.
         void RollOver(Transform t)
@@ -268,7 +291,8 @@ namespace SwampMonsters
             foreach (var l in Legs) { l.Stepping = false; l.Foot = Home(l, Vector3.zero); }
         }
 
-        Vector3 Flail(Transform t, Leg l, bool airborne)
+        /// <summary>What a leg does while there is nothing to stand on.</summary>
+        protected virtual Vector3 Flail(Transform t, Leg l, bool airborne)
         {
             var splay = l.Rest.normalized * (l.Limb.Reach * .75f) + Vector3.up * (l.Limb.Reach * (airborne ? -.15f : .1f));
             if (!airborne)

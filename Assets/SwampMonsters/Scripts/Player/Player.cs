@@ -5,7 +5,7 @@ namespace SwampMonsters
 {
     /// <summary>First-person body: a real rigidbody, so wires, blasts and charging monsters can move it.</summary>
     [DefaultExecutionOrder(-20)]
-    public sealed class Player : MonoBehaviour, IPrey
+    public sealed class Player : MonoBehaviour, IHandful
     {
         public static Player Current { get; private set; }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() => Current = null;
@@ -17,6 +17,8 @@ namespace SwampMonsters
         const float OffTheWire = 6.5f;
         /// <summary>How far above the feet a ledge can be and still be climbed: pushing against it in a jump, and hauled up to it.</summary>
         const float StepUp = 1.35f, HaulUp = 2.4f;
+        /// <summary>Hauled up to the edge of something, this close to the hook the way onto it begins. The top may be so far above the hook.</summary>
+        const float MountFrom = 2.7f, MountUp = 1.6f;
 
         public Rigidbody Body { get; private set; }
         public Camera Eye { get; private set; }
@@ -53,8 +55,16 @@ namespace SwampMonsters
 
         float yaw, pitch, lastGround = -9, jumpAsked = -9, dashUntil, nextDash, safeUntil, stride, bob, dip, roll, hurtShow, climbUntil, dashPace, nextRustle, rush;
         Vector3 dashWay, climbWay, groundNormal = Vector3.up;
+        /// <summary>How fast the ground itself is going, when that is the back of a giant.</summary>
+        Vector3 ride;
         bool wasGrounded;
         PhysicsMaterial smooth;
+        // The way round an edge and onto it: out from under it, up beside it, in over it.
+        readonly Vector3[] legs = new Vector3[3];
+        int leg = 3;
+        float mountPace, mountUntil, nextLook;
+        /// <summary>True for the moment it takes to get onto what the hook was in.</summary>
+        public bool Mounting => leg < legs.Length;
 
         public static Player Create(Vector3 at, float yaw)
         {
@@ -107,6 +117,7 @@ namespace SwampMonsters
             float slow = Mathf.Lerp(.55f, 1f, Feel.Focus);
             yaw += Controls.Look.x * slow;
             pitch = Mathf.Clamp(pitch - Controls.Look.y * slow, -86f, 86f);
+            if (Holder && (Controls.Jump || Controls.Dash)) { Controls.Jump = Controls.Dash = false; Wriggle(); }
             if (Controls.Jump) { jumpAsked = Time.time; Controls.Jump = false; }
             if (Controls.Dash) { Controls.Dash = false; StartDash(); }
         }
@@ -164,14 +175,16 @@ namespace SwampMonsters
         {
             float dt = Time.fixedDeltaTime, load = WireLoad;
             WireLoad = 0;
+            if (inHand) { Carried(dt); return; }
             CheckGround();
             var v = Body.linearVelocity;
-            var flat = v.Flat();
+            var flat = v.Flat() - ride;
             var line = Arsenal.Line;
             Hauled = line && line.Hauling && Alive && Active;
-            if (!Alive || !Active) { Body.AddForce(-flat * (Grounded ? 6f : 0), ForceMode.Acceleration); return; }
+            if (!Alive || !Active) { leg = legs.Length; Body.AddForce(-flat * (Grounded ? 6f : 0), ForceMode.Acceleration); return; }
 
             var wish = Quaternion.Euler(0, yaw, 0) * new Vector3(Controls.Move.x, 0, Controls.Move.y);
+            if (Mounting || (Hauled && Mount())) { Hauled = false; GoOnto(wish, dt); return; }
             if (Gas.Step(Controls.Sprint, Grounded, Hauled, dt)) Light();
             bool wet = Position.y - Height * .5f < Terra.WaterLevel - .12f;
             float speed = (Controls.Sprint ? Run : Walk) * Perks.Now.Speed * (wet ? .64f : 1f);
@@ -228,12 +241,15 @@ namespace SwampMonsters
             }
 
             Climb(wish, dt);
-            float over = v.magnitude - TopSpeed;
+            // Something heavy may press you into the mud, but not through it.
+            float feet = Position.y - Height * .5f, land = Terra.At(Position);
+            if (feet < land - .6f && Position.Flat().magnitude < SwampWorld.Edge(Position) + 6f) { Body.position = new Vector3(Position.x, land + Height * .5f + .05f, Position.z); Body.linearVelocity = v.Flat(); }
+            float over = v.magnitude - TopSpeed * Faster;
             if (over > 0) Body.AddForce(v.normalized * -Mathf.Min(over, 60f * dt), ForceMode.VelocityChange);
 
             // Out past the last trees the swamp turns you round, but it does not throw you back.
             var outward = Position.Flat().normalized;
-            float edge = Position.Flat().magnitude - (SwampWorld.Radius + 3.5f);
+            float edge = Position.Flat().magnitude - (SwampWorld.Edge(Position) + 3.5f);
             if (SwampWorld.Current && edge > 0 && Vector3.Dot(v, outward) > -5f) Body.AddForce(outward * -(edge * 26f), ForceMode.Acceleration);
             if (Position.y < -14f) { Body.position = new Vector3(0, Terra.Height(0, 4) + 3f, 4); Body.linearVelocity = Vector3.zero; }
 
@@ -249,6 +265,66 @@ namespace SwampMonsters
             }
         }
 
+        // ---- in somebody's hand ----
+
+        const float WriggleFree = .15f, WriggleFades = .16f;
+        public Titan Holder { get; private set; }
+        /// <summary>0 to 1: how nearly free of the hand.</summary>
+        public float Wriggled { get; private set; }
+        bool inHand;
+        float slippery;
+
+        public bool Seize(Titan by)
+        {
+            if (inHand || !Alive || !Active || Dashing || Time.time < slippery) return false;
+            Holder = by;
+            inHand = true;
+            Wriggled = 0;
+            Grounded = Hauled = false;
+            climbUntil = 0;
+            leg = legs.Length;
+            jumpAsked = -9;
+            Arsenal.Drum.LetGo();
+            Arsenal.Held.Cancel();
+            Body.useGravity = false;
+            Body.excludeLayers = Layers.WorldMask | Layers.MonsterMask;      // the hand decides where you go, and nothing else
+            return true;
+        }
+
+        /// <summary>Kicking and struggling. Enough of it, and the hand loses its hold.</summary>
+        void Wriggle()
+        {
+            Wriggled += WriggleFree * Perks.Now.Slip;
+            Feel.Shake(.16f);
+            Sfx.Play(Sound.Whoosh, Position, .4f, 1.3f);
+            if (Wriggled >= 1f) Holder.Drop();
+        }
+
+        void Carried(float dt)
+        {
+            if (!Holder || !Holder.Alive) { Release(Vector3.zero); return; }
+            Wriggled = Mathf.Max(0, Wriggled - WriggleFades * dt);
+            Body.linearVelocity = Vector3.ClampMagnitude((Holder.Hollow(this) - Position) / dt, 90f);
+        }
+
+        public void Release(Vector3 velocity)
+        {
+            if (!inHand) return;
+            var from = Holder;
+            Holder = null;
+            inHand = false;
+            Wriggled = 0;
+            slippery = Time.time + 1.4f;
+            safeUntil = Mathf.Max(safeUntil, Time.time + .5f);
+            Body.useGravity = true;
+            Body.excludeLayers = 0;
+            // The hand may have been inside a house. You are not to stay there.
+            var at = Body.position;
+            for (int i = 0; i < 40 && Physics.CheckCapsule(at + Vector3.up * (Height * .5f - Girth), at - Vector3.up * (Height * .5f - Girth), Girth, Layers.WorldMask, QueryTriggerInteraction.Ignore); i++) at += Vector3.up * .5f + (from ? (from.Position - at).Flat().normalized * .25f : Vector3.zero);
+            Body.position = at;
+            Body.linearVelocity = velocity;
+        }
+
         // ---- flying ----
 
         /// <summary>Where the gas pushes: where you look, or the way you are steering. Straight back is level, not down into the ground.</summary>
@@ -260,10 +336,13 @@ namespace SwampMonsters
             return ((m.y > 0 ? Aim * m.y : Aim.Flat().normalized * m.y) + t.right.Flat().normalized * m.x).normalized;
         }
 
+        /// <summary>Pushing so much harder makes you this much faster.</summary>
+        static float Faster => Mathf.Sqrt(Perks.Now.Thrust);
+
         void Light()
         {
             var way = Push();
-            Body.AddForce(way * Mathf.Clamp(GasTop - Vector3.Dot(Velocity, way), 0, GasKick), ForceMode.VelocityChange);
+            Body.AddForce(way * Mathf.Clamp(GasTop * Faster - Vector3.Dot(Velocity, way), 0, GasKick), ForceMode.VelocityChange);
             Feel.Punch(3f); Feel.Shake(.12f);
             Sfx.Play(Sound.Gas, Position, .8f);
         }
@@ -272,7 +351,7 @@ namespace SwampMonsters
         {
             var way = Push();
             float along = Vector3.Dot(v, way);
-            Body.AddForce(way * Mathf.Clamp(GasTop - along, 0, GasPush * dt) - Physics.gravity * (GasLift * dt), ForceMode.VelocityChange);
+            Body.AddForce(way * Mathf.Clamp(GasTop * Faster - along, 0, GasPush * Perks.Now.Thrust * dt) - Physics.gravity * (GasLift * dt), ForceMode.VelocityChange);
             for (int s = -1; s <= 1; s += 2) Fx.Steam(Position - Vector3.up * .3f + Eye.transform.right * (s * .3f) - way * .3f, v * .4f - way * 7f);
             // Off the wire it also turns you, instead of only adding to the way you were going.
             if (!Hauled) Body.AddForce(-Vector3.ClampMagnitude(v - way * along, 9f * dt), ForceMode.VelocityChange);
@@ -301,6 +380,8 @@ namespace SwampMonsters
             if (!Physics.SphereCast(above, .2f, Vector3.down, out var top, reach + .4f, Layers.WorldMask, QueryTriggerInteraction.Ignore) || top.normal.y < .6f) return;
             float up = top.point.y - feet;
             if (up < .1f || up > reach) return;
+            // Only an edge in passing, and the wire goes on up. It is to go on, too, for as long as it gets anywhere.
+            if (Hauled && Arsenal.Line.Bend.y > top.point.y + HaulUp && Vector3.Dot(Velocity, (Arsenal.Line.Bend - Position).normalized) > 4f) return;
             var stand = top.point + Vector3.up * .15f;
             if (Physics.CheckCapsule(stand + Vector3.up * Girth, stand + Vector3.up * (Height - Girth), Girth * .85f, Layers.WorldMask, QueryTriggerInteraction.Ignore)) return;
 
@@ -310,6 +391,68 @@ namespace SwampMonsters
             Body.linearVelocity = way * 2f + Vector3.up * Mathf.Max(Velocity.y * .5f, Mathf.Sqrt(2f * -Physics.gravity.y * (up + .35f)));
             dip = .25f;
             Sfx.Play(Sound.Step, Position, .6f, .8f);
+        }
+
+        /// <summary>
+        /// Most of what there is to hook sticks out over nothing: eaves, platforms, ledges. The wire takes you to the edge or the
+        /// underside of it, and there you would hang. If there is a way round the edge and room to stand on top, that is where you go.
+        /// </summary>
+        bool Mount()
+        {
+            var line = Arsenal.Line;
+            var hook = line.Hook.World;
+            if (Grounded || Dashing || Time.time < nextLook || line.Hook.On || (hook - Position).sqrMagnitude > MountFrom * MountFrom || (line.Bend - hook).sqrMagnitude > 2f) return false;
+            if (line.Winding < .3f && Velocity.sqrMagnitude > 16f) return false;      // on the way past, and not on the way there
+            float best = float.MaxValue, feet = Position.y - Height * .5f;
+            // So far out from the hook in the open, and from there a step in on top.
+            for (float r = .5f; r < 2.2f && best == float.MaxValue; r += .35f)
+                for (int i = 0; i < 12; i++)
+                {
+                    var d = Quaternion.Euler(0, i * 30f, 0) * Vector3.forward;
+                    var from = hook + d * (r - 1f) + Vector3.up * (MountUp + .3f);
+                    if (!Physics.SphereCast(from, .15f, Vector3.down, out var top, MountUp + .35f, Layers.WorldMask, QueryTriggerInteraction.Ignore) || top.normal.y < .6f || top.point.y < feet + .2f) continue;
+                    var stand = from + Vector3.up * (Height * .5f - Girth + (Girth - .15f) / top.normal.y + .06f - top.distance);
+                    var over = new Vector3(hook.x + d.x * r, stand.y + .04f, hook.z + d.z * r);
+                    if (!Free(over, stand)) continue;
+                    var under = new Vector3(over.x, Position.y, over.z);
+                    bool straight = Free(Position, over);
+                    if (!straight && (!Free(Position, under) || !Free(under, over))) continue;
+                    float length = (straight ? (over - Position).magnitude : (under - Position).magnitude + (over - under).magnitude) + (stand - over).magnitude;
+                    if (length >= best) continue;
+                    best = length;
+                    leg = straight ? 1 : 0;
+                    legs[0] = under; legs[1] = over; legs[2] = stand;
+                }
+            if (best == float.MaxValue) { nextLook = Time.time + .1f; return false; }
+            Arsenal.Drum.LetGo();
+            mountPace = Mathf.Clamp(Velocity.magnitude, 9f, 14f);
+            mountUntil = Time.time + best / mountPace + .3f;
+            climbUntil = 0;
+            Sfx.Play(Sound.Step, Position, .6f, .8f);
+            return true;
+        }
+
+        void GoOnto(Vector3 wish, float dt)
+        {
+            if (leg < 2 && (legs[leg] - Position).sqrMagnitude < .15f * .15f) leg++;
+            var to = legs[leg] - Position;
+            float far = to.magnitude;
+            Body.linearVelocity = to / Mathf.Max(.001f, far) * Mathf.Min(mountPace, far / dt);
+            if ((leg < 2 || far > .15f) && Time.time < mountUntil) return;
+            // Up there. Whoever is running goes on running.
+            var inward = (legs[2] - legs[1]).Flat().normalized;
+            Body.linearVelocity = inward * (Vector3.Dot(wish, inward) < .3f ? 2f : Controls.Sprint ? Run : Walk);
+            leg = legs.Length;
+            dip = .2f;
+        }
+
+        static bool Free(Vector3 from, Vector3 to)
+        {
+            const float Thin = Girth * .9f;
+            var half = Vector3.up * (Height * .5f - Girth);
+            var way = to - from;
+            return !Physics.CheckCapsule(to + half, to - half, Thin, Layers.WorldMask, QueryTriggerInteraction.Ignore)
+                && (way.sqrMagnitude < .0001f || !Physics.CapsuleCast(from + half, from - half, Thin, way, way.magnitude, Layers.WorldMask, QueryTriggerInteraction.Ignore));
         }
 
         /// <summary>Gets the feet off the ground, if they are on it.</summary>
@@ -325,6 +468,7 @@ namespace SwampMonsters
             wasGrounded = Grounded;
             Grounded = Physics.SphereCast(Body.position + Vector3.down * (Height * .5f - Girth - .1f), Girth * .92f, Vector3.down, out var hit, .22f, Layers.WorldMask | Layers.MonsterMask, QueryTriggerInteraction.Ignore) && hit.normal.y > .55f;
             groundNormal = Grounded ? hit.normal : Vector3.up;
+            ride = Grounded && hit.rigidbody && hit.rigidbody.TryGetComponent<Chunk>(out var c) && c.Owner && c.Owner.Giant ? hit.rigidbody.GetPointVelocity(hit.point).Flat() : Vector3.zero;
             if (!Grounded) return;
             lastGround = Time.time;
             float fall = -Body.linearVelocity.y;

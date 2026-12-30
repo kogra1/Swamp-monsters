@@ -40,7 +40,7 @@ namespace SwampMonsters
             foreach (var t in seen)
             {
                 if (t.Stops) return;                     // armour in the way
-                if (t.Chunk == c && c.CutCost(t.Area) <= s.Power) { Sight = Look.Cuts; return; }
+                if (t.Chunk == c && c.CutCost(t.Area) <= t.Power) { Sight = Look.Cuts; return; }
             }
         }
 
@@ -63,6 +63,8 @@ namespace SwampMonsters
         {
             public Chunk Chunk;
             public float Sweep, Area;
+            /// <summary>What the blade has behind it for this one.</summary>
+            public float Power;
             public bool Stops;
             /// <summary>Part of a monster that had not died yet.</summary>
             public bool Alive;
@@ -177,24 +179,28 @@ namespace SwampMonsters
             for (int i = 0; i < n; i++)
             {
                 if (!Near[i].TryGetComponent<Chunk>(out var c) || c.Health <= 0) continue;
+                // Once the bone over a neck has been cracked, its splinters do not go on protecting it.
+                if (!c.Owner && c.Made.Boils && float.IsPositiveInfinity(c.Made.CutResistance)) continue;
                 float area = c.Section(eye, normal, outline);
                 if (area <= 0) continue;
                 float best = float.PositiveInfinity, sweep = 0;
                 var spot = Vector3.zero;
+                var giant = c.Owner as Titan;
+                bool vital = giant && giant.Vital(c);
                 foreach (var p in outline)
                 {
                     var to = p - eye;
                     float d = to.magnitude;
                     if (d > s.Reach || d >= best) continue;
                     float a = Mathf.Atan2(Vector3.Dot(to, s.Along), Vector3.Dot(to, s.Aim)) * Mathf.Rad2Deg;
-                    if (Mathf.Abs(a) > s.Arc) continue;
+                    if (Mathf.Abs(a) > s.Arc || (vital && giant.Covers(c, eye, p))) continue;
                     best = d; sweep = a; spot = p;
                 }
                 if (float.IsPositiveInfinity(best)) continue;
                 if (Physics.Linecast(eye, spot, out var wall, Layers.WorldMask, QueryTriggerInteraction.Ignore) && wall.collider != Near[i] && (wall.point - spot).sqrMagnitude > .04f) continue;
                 into.Add(new Target
                 {
-                    Chunk = c, Sweep = sweep, Area = area, Stops = float.IsPositiveInfinity(c.Made.CutResistance), Alive = c.Owner,
+                    Chunk = c, Sweep = sweep, Area = area, Power = s.Power * Rush(c), Stops = float.IsPositiveInfinity(c.Made.CutResistance), Alive = c.Owner,
                     Point = c.transform.InverseTransformPoint(eye), Normal = c.transform.InverseTransformDirection(normal),
                 });
             }
@@ -211,7 +217,7 @@ namespace SwampMonsters
             foreach (var t in targets)
             {
                 stopped |= t.Stops;                      // and whatever is behind the armour is safe as well
-                bool cuts = !stopped && t.Chunk.CutCost(t.Area) <= s.Power;
+                bool cuts = !stopped && t.Chunk.CutCost(t.Area) <= t.Power;
                 Color32 col = cuts ? new Color32(150, 255, 160, 255) : stopped ? new Color32(255, 70, 70, 200) : new Color32(255, 190, 70, 200);
                 t.Chunk.Section(t.Chunk.transform.TransformPoint(t.Point), t.Chunk.transform.TransformDirection(t.Normal), outline);
                 for (int k = 0; k < outline.Count; k++) g.Line(outline[k], outline[(k + 1) % outline.Count], cuts ? .02f : .011f, col);
@@ -277,7 +283,7 @@ namespace SwampMonsters
                 // The blow that finishes a monster goes right through it.
                 bool finisher = owner && c == owner.Core && owner.Vitality <= damage;
                 var normal = c.transform.TransformDirection(t.Normal);
-                if (c.Cut(c.transform.TransformPoint(t.Point), normal, finisher ? float.MaxValue : s.Power, Source.Sword, out var r))
+                if (c.Cut(c.transform.TransformPoint(t.Point), normal, finisher ? float.MaxValue : t.Power, Source.Sword, out var r))
                 {
                     cuts++;
                     if (t.Alive) live++;

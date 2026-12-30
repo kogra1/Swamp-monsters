@@ -41,6 +41,41 @@ namespace SwampMonsters
             FogStart = 10, FogEnd = 90, SunSize = .17f, SunHeight = 17, SunYaw = 10, Stars = .6f, Clouds = 1f, Trees = .32f,
         };
 
+        /// <summary>First light over the wall. The clearest of them, because there is more to see.</summary>
+        public static readonly Mood Dawn = new()
+        {
+            Shade = C(0x3F4468), Mid = C(0xC4A08C), Lit = C(0xFFEFC4, 1.08f), Sky = C(0x46566B, .55f), FogNear = C(0x5F7A80), FogFar = C(0xF2C98A), SkyMid = C(0xE79A6B), SkyTop = C(0x4F6E94), Sun = C(0xFFF6C8),
+            FogStart = 34, FogEnd = 195, SunSize = .12f, SunHeight = 14, SunYaw = 28, Stars = 0, Clouds = 1f, Trees = .28f,
+        };
+
+        /// <summary>A clear day over the town.</summary>
+        public static readonly Mood Noon = new()
+        {
+            Shade = C(0x35507A), Mid = C(0xB9B498), Lit = C(0xFFFBE0, 1.06f), Sky = C(0x4A6A86, .55f), FogNear = C(0x5E8A92), FogFar = C(0xC4E4D2), SkyMid = C(0x74C2C8), SkyTop = C(0x2C6FA0), Sun = C(0xFFFFE8),
+            FogStart = 42, FogEnd = 215, SunSize = .09f, SunHeight = 36, SunYaw = 28, Stars = 0, Clouds = 1.2f, Trees = .28f,
+        };
+        /// <summary>Dust and smoke over it.</summary>
+        public static readonly Mood Brass = new()
+        {
+            Shade = C(0x4A3350), Mid = C(0xC98F5E), Lit = C(0xFFE3A6, 1.06f), Sky = C(0x5A4658, .55f), FogNear = C(0x7A5A52), FogFar = C(0xE8A054), SkyMid = C(0xC96A3E), SkyTop = C(0x6B3F4F), Sun = C(0xFFEBB0),
+            FogStart = 30, FogEnd = 178, SunSize = .12f, SunHeight = 24, SunYaw = 28, Stars = 0, Clouds = 1.3f, Trees = .3f,
+        };
+        /// <summary>A clear night in the breach.</summary>
+        public static readonly Mood Moon = new()
+        {
+            Shade = C(0x231F54), Mid = C(0x6286B0), Lit = C(0xC8F0E6), Sky = C(0x2C3F70, .5f), FogNear = C(0x244A66), FogFar = C(0x54A09C), SkyMid = C(0x28527A), SkyTop = C(0x120F35), Sun = C(0xECFBE4),
+            FogStart = 32, FogEnd = 185, SunSize = .14f, SunHeight = 27, SunYaw = 28, Stars = 1, Clouds = .7f, Trees = .3f,
+        };
+        /// <summary>The last of the light, for the tallest of them to stand in front of.</summary>
+        public static readonly Mood Ember = new()
+        {
+            Shade = C(0x35163F), Mid = C(0xB8566A), Lit = C(0xFFCB8C, 1.06f), Sky = C(0x4F2350, .55f), FogNear = C(0x6A2A48), FogFar = C(0xEC5A34), SkyMid = C(0xB02C3C), SkyTop = C(0x2C0F33), Sun = C(0xFFE9A6),
+            FogStart = 32, FogEnd = 190, SunSize = .17f, SunHeight = 16, SunYaw = 28, Stars = .5f, Clouds = 1f, Trees = .3f,
+        };
+
+        /// <summary>How much of something this far away is lost in the mist, from 0 to 1.</summary>
+        public float Mist(float distance) { float f = 1 - Mathf.InverseLerp(FogStart, FogEnd, distance); return 1 - f * f; }
+
         public static Mood Blend(in Mood a, in Mood b, float t) => new()
         {
             Shade = Color.Lerp(a.Shade, b.Shade, t), Mid = Color.Lerp(a.Mid, b.Mid, t), Lit = Color.LerpUnclamped(a.Lit, b.Lit, t), Sky = Color.Lerp(a.Sky, b.Sky, t),

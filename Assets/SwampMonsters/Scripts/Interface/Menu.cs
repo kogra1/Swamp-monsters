@@ -11,6 +11,8 @@ namespace SwampMonsters
         public sealed class Item
         {
             public string Label;
+            /// <summary>A few words beside it while it is the one picked.</summary>
+            public string Note;
             public Action Pick;
             /// <summary>Set both for a slider from 0 to 1.</summary>
             public Func<float> Get;
@@ -23,7 +25,7 @@ namespace SwampMonsters
         int index;
         Vector2 lastMouse;
 
-        public Menu Add(string label, Action pick) { Items.Add(new Item { Label = label, Pick = pick }); return this; }
+        public Menu Add(string label, Action pick, string note = null) { Items.Add(new Item { Label = label, Pick = pick, Note = note }); return this; }
         public Menu Add(string label, Func<float> get, Action<float> set) { Items.Add(new Item { Label = label, Get = get, Set = set }); return this; }
 
         float Y(int i) => At.y - i * Step;
@@ -81,6 +83,7 @@ namespace SwampMonsters
                 var at = new Vector2(At.x + (on ? 16 : 0), Y(i));
                 if (on) p.Bar(at - new Vector2(34, 15), Letters.Measure(it.Label, Tall) + 74, Tall + 30, Hud.Mustard, 12);
                 p.Text(it.Label, at, Tall, on ? Hud.Ink : Hud.Cream, 0, .17f);
+                if (on && it.Note != null) p.Poster(it.Note, at + new Vector2(Letters.Measure(it.Label, Tall) + 66, 6), 21, Hud.Cream, Hud.Ink);
                 if (it.Get == null) continue;
                 var bar = new Vector2(At.x + SliderX, Y(i) + 6);
                 p.Bar(bar, SliderWide, 20, Hud.Shade, 6);

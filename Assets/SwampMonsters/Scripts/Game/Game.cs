@@ -34,8 +34,14 @@ namespace SwampMonsters
         public Menu Menu { get; private set; }
         public Hud Hud { get; private set; }
         public string Killer { get; private set; } = "";
-        public int Best { get; private set; }
-        public int BestWave { get; private set; }
+        /// <summary>Where this run is, or the last one was.</summary>
+        public Level Level { get; private set; }
+        /// <summary>The best so far in the place this is about.</summary>
+        public int Best { get => best[(int)Level]; private set => best[(int)Level] = value; }
+        public int BestWave { get => bestWave[(int)Level]; private set => bestWave[(int)Level] = value; }
+        public (int points, int wave) Record(Level where) => (best[(int)where], bestWave[(int)where]);
+        /// <summary>Whether the last run ended between somebody's teeth.</summary>
+        public bool Eaten { get; private set; }
         public int Remaining => (Wave != null ? Wave.Queue.Count : 0) + Creature.All.Count;
 
         /// <summary>Whether scores and settings are kept from one session to the next. Tests turn this off.</summary>
@@ -44,7 +50,8 @@ namespace SwampMonsters
         static float Recall(string key, float or) => Remembers ? PlayerPrefs.GetFloat(key, or) : or;
         static void Keep(string key, float value) { if (Remembers) PlayerPrefs.SetFloat(key, value); }
 
-        const string BestKey = "SwampMonsters.Best", BestWaveKey = "SwampMonsters.BestWave", LookKey = "SwampMonsters.Look", SoundKey = "SwampMonsters.Sound", MusicKey = "SwampMonsters.Music", ShakeKey = "SwampMonsters.Shake";
+        static string Key(string what, Level where) => "SwampMonsters." + what + (where == Level.Swamp ? "" : where.ToString());
+        const string LookKey = "SwampMonsters.Look", SoundKey = "SwampMonsters.Sound", MusicKey = "SwampMonsters.Music", ShakeKey = "SwampMonsters.Shake";
 
         System.Random rng;
         Atmosphere air;
@@ -53,7 +60,10 @@ namespace SwampMonsters
         float nextSpawn, phaseAt, look;
         readonly Dictionary<Charm, int> taken = new();
         Lure lure;
-        bool played;
+        readonly int[] best = new int[2], bestWave = new int[2];
+        readonly HashSet<Level> seen = new();
+        /// <summary>Whether somebody has already had a run in the place that stands now.</summary>
+        bool used;
         Vector3 oldGravity;
         float oldStep, oldMost;
 
@@ -78,15 +88,13 @@ namespace SwampMonsters
             Time.maximumDeltaTime = .05f;
             Layers.Configure();
 
-            Best = Recall(BestKey, 0);
-            BestWave = Recall(BestWaveKey, 0);
+            foreach (Level l in System.Enum.GetValues(typeof(Level))) { best[(int)l] = Recall(Key("Best", l), 0); bestWave[(int)l] = Recall(Key("BestWave", l), 0); }
             look = Recall(LookKey, .35f);
             Sfx.Volume = Recall(SoundKey, .8f);
             Music.Volume = Recall(MusicKey, .55f);
             Feel.Shakiness = Recall(ShakeKey, .7f);
 
             if (Seed == 0) Seed = Random.Range(1, 99999);
-            rng = new System.Random(Seed);
             Feel.Ensure();
             Sfx.Warm();
             new GameObject("Music").AddComponent<Music>();
@@ -96,7 +104,7 @@ namespace SwampMonsters
             sheet.Draw = Hud.Draw;
             Creature.Died += Tally;
             Tricks.Called += Trick;
-            SwampWorld.Build(Seed);
+            GoTo(Level.Swamp);
             if (StartAtOnce) Begin(); else ShowTitle();
         }
 
@@ -139,33 +147,42 @@ namespace SwampMonsters
             Score = new Score();
         }
 
-        void NewSwamp(bool different)
+        /// <summary>Makes sure of a place like that nobody has had a run in yet.</summary>
+        void GoTo(Level where)
         {
-            if (different)
-            {
-                if (SwampWorld.Current) DestroyImmediate(SwampWorld.Current.gameObject);
-                Seed = Random.Range(1, 99999);
-                rng = new System.Random(Seed);
-                SwampWorld.Build(Seed);
-            }
+            Level = Music.Where = where;
+            var world = SwampWorld.Current;
+            if (world && world.Level == where && !used) return;
+            if (world) DestroyImmediate(world.gameObject);
+            if (!seen.Add(where)) Seed = Random.Range(1, 99999);
+            rng = new System.Random(Seed);
+            SwampWorld.Build(Seed, where);
+            used = false;
+        }
+
+        void Arrive()
+        {
             var (at, yaw) = SwampWorld.Current.Start;
             Me = Player.Create(at, yaw);
+            Me.Arsenal.First = Level == Level.Titans ? 1 : 0;      // against giants it takes a blade
             Me.Sensitivity = Mathf.Lerp(.02f, .2f, look);
         }
 
         void ShowTitle()
         {
             Sweep();
-            NewSwamp(played);
+            bool first = seen.Count == 1 && !used;
+            GoTo(Level.Swamp);
+            Arrive();
             Me.Active = false;
             Me.Arsenal.Hide(true);
             Prey.Current = lure = new Lure();
-            air.Set(Mood.Dusk, played ? 2f : 0f);
+            air.Set(Mood.Dusk, first ? 0f : 2f);
             Music.Heat = 0;
             Creature.Spawn<Stilt>(SwampWorld.Current.Room(new Vector3(9, 0, 7)), 200);
             for (int i = 0; i < 4; i++) Creature.Spawn<Tick>(SwampWorld.Current.Room(new Vector3(6 + i * 1.3f, 0, 9 - i)), i * 80);
             Enter(Phase.Title);
-            Menu = new Menu { At = new Vector2(130, 490) }.Add("PLAY", Begin);
+            Menu = new Menu { At = new Vector2(130, 490) }.Add("PLAY", () => Begin(Level.Swamp), "MONSTERS IN A SWAMP").Add("TITAN MODE", () => Begin(Level.Titans), "GIANTS IN A DROWNED TOWN");
             Options(Menu).Add("QUIT", Quit);
         }
 
@@ -184,12 +201,16 @@ namespace SwampMonsters
 #endif
         }
 
+        /// <summary>Starts a new run in the same place as the last.</summary>
+        public void Begin() => Begin(Level);
+
         /// <summary>Starts a new run.</summary>
-        public void Begin()
+        public void Begin(Level where)
         {
             Sweep();
-            NewSwamp(played);
-            played = true;
+            GoTo(where);
+            Arrive();
+            used = true;
             Me.Active = true;
             Me.Died += Lose;
             Menu = null;
@@ -201,7 +222,7 @@ namespace SwampMonsters
         void NextWave()
         {
             WaveNumber++;
-            Wave = Wave.Number(WaveNumber, rng);
+            Wave = Wave.Number(WaveNumber, rng, Level);
             air.Set(Wave.Mood, WaveNumber == 1 ? .5f : 5f);
             Music.Heat = Wave.Boss ? 2f : 1f;
             Hud.Banner(Wave.Title, Wave.Hint, 3.6f);
@@ -226,7 +247,7 @@ namespace SwampMonsters
             Me.Heal(25);
             int bonus = 50 * WaveNumber;
             Score.Bonus(bonus);
-            Hud.Call(Wave.Boss ? "THE SWAMP IS YOURS" : "ALL QUIET", bonus);
+            Hud.Call(!Wave.Boss ? "ALL QUIET" : Level == Level.Titans ? "THE TOWN IS YOURS" : "THE SWAMP IS YOURS", bonus);
             Remember();
         }
 
@@ -237,7 +258,7 @@ namespace SwampMonsters
             var here = Me.Position.Flat();
             float side = Mathf.Atan2(here.x, here.z);
             if (here.magnitude is > 1.6f and < 5f) side += Mathf.PI;
-            var hand = Charm.Draw(rng, taken);
+            var hand = Charm.Draw(rng, taken, 3, Level);
             for (int i = 0; i < hand.Count; i++)
             {
                 float a = side + (i - (hand.Count - 1) * .5f) * .72f;
@@ -276,7 +297,8 @@ namespace SwampMonsters
             Score.Kill(c.Worth);
             var at = c.Position;
             bool flung = Time.time - c.FlungAt < 5f, wired = Time.time - c.WiredAt < 2.5f;
-            string trick = by switch
+            var giant = c as Titan;
+            string trick = giant && giant.Ended != Titan.End.Other ? Felled(giant, by) : by switch
             {
                 Source.Sulphur => wired ? "DRAGGED TO HELL" : flung ? "HOLE IN ONE" : "SULPHUR BATH",
                 Source.Stake => "SKEWERED",
@@ -290,15 +312,26 @@ namespace SwampMonsters
             if (by == Source.Impact && Perks.Now.Volatile && c is not Bloat) Bang.After(.1f, at, 4.2f, 30f, 10f);
             if (Me && Me.Alive)
             {
-                Me.Arsenal.Sword.Meter = Mathf.Min(1f, Me.Arsenal.Sword.Meter + .12f);
-                int glands = c.Worth >= 1000 ? 8 : c.Worth >= 40 ? 2 : Random.value < .3f ? 1 : 0;
+                Me.Arsenal.Sword.Meter = Mathf.Min(1f, Me.Arsenal.Sword.Meter + (giant ? .4f : .12f));
+                if (giant && giant.Ended == Titan.End.Nape && Perks.Now.SecondWind > 0) { Me.Heal(Perks.Now.SecondWind); Me.Gas.Fill(); Sfx.Play(Sound.Heal, Me.Position, .8f, 1.1f); }
+                int glands = c.Worth >= 1000 ? 8 : giant ? c.Worth >= 100 ? 4 : 3 : c.Worth >= 40 ? 2 : Random.value < .3f ? 1 : 0;
                 if (glands > 0 && by != Source.Sulphur) Gland.Drop(at, glands);
             }
         }
 
+        /// <summary>How somebody went about it with a giant.</summary>
+        string Felled(Titan it, Source by) => it.Ended switch
+        {
+            Titan.End.Head => "OFF WITH ITS HEAD",
+            Titan.End.Chest => "HEARTBREAKER",
+            Titan.End.Limbs => "BIT BY BIT",
+            _ => by == Source.Hammer ? "CRICK IN THE NECK" : Me && !Me.Grounded && Me.Velocity.magnitude > 13f ? "FLY-BY" : "PAIN IN THE NECK",
+        };
+
         void Lose(string by)
         {
             Killer = by;
+            Eaten = Me.Holder;
             Music.Heat = 0;
             Remember();
             Enter(Phase.Dead);
@@ -310,8 +343,8 @@ namespace SwampMonsters
             Best = Mathf.Max(Best, Score.Points);
             BestWave = Mathf.Max(BestWave, WaveNumber);
             if (!Remembers) return;
-            PlayerPrefs.SetInt(BestKey, Best);
-            PlayerPrefs.SetInt(BestWaveKey, BestWave);
+            PlayerPrefs.SetInt(Key("Best", Level), Best);
+            PlayerPrefs.SetInt(Key("BestWave", Level), BestWave);
             PlayerPrefs.Save();
         }
 
@@ -388,10 +421,14 @@ namespace SwampMonsters
 
     public static class Waves
     {
+        /// <summary>How much room it needs on its way, measured from the middle.</summary>
+        public static float Girth(Beast beast) => beast switch { Beast.Grandfather => 3.4f, Beast.Slab => 1.7f, Beast.Wyrm => .6f, Beast.Gawper or Beast.Bolter => 1.45f, Beast.Bulwark => 2f, Beast.Steeplejack => 4f, _ => 1f };
+
         /// <summary>Brings a monster up out of the bog somewhere at the edge of things, facing the player.</summary>
         public static Creature Arrive(Beast beast, Vector3 player, System.Random rng)
         {
-            var at = SwampWorld.Current.RandomEdge(player, rng, beast switch { Beast.Grandfather => 3.4f, Beast.Slab => 1.7f, Beast.Wyrm => .6f, _ => 1f }, beast == Beast.Wyrm ? 4.6f : 0);
+            var world = SwampWorld.Current;
+            var at = world.Level == Level.Titans ? world.Approach(player, rng, Girth(beast)) : world.RandomEdge(player, rng, Girth(beast), beast == Beast.Wyrm ? 4.6f : 0);
             var to = (player - at).Flat();
             return Arrive(beast, at, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
         }
@@ -403,7 +440,7 @@ namespace SwampMonsters
             float size = Mathf.Clamp(c.TotalMass / 200f, .3f, 3f);
             if (Terra.IsWet(at)) for (int i = 0; i < 3; i++) Fx.Ripple(at + Random.insideUnitSphere * size, 1f);
             Fx.Dust(at, size);
-            Sfx.Play(Sound.Splash, at, .5f + size * .2f, 1.3f - size * .2f);
+            if (c is Titan giant) giant.Roar(); else Sfx.Play(Sound.Splash, at, .5f + size * .2f, 1.3f - size * .2f);
             return c;
         }
     }

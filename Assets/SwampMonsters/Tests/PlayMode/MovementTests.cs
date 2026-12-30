@@ -46,6 +46,18 @@ namespace SwampMonsters.Tests
         }
 
         [UnityTest]
+        public IEnumerator A_crowd_does_not_hide_the_branch_behind_it([Values(18f, 24f, 30f)] float far)
+        {
+            int parts = 0;
+            for (int i = 0; i < 16; i++) parts += Creature.Spawn<Tick>(new Vector3(i % 2 == 0 ? -.9f : .9f, 0, 10.5f + i / 2 * 2.4f)).GetComponentsInChildren<Chunk>().Length;
+            var branch = Block(new Vector3(.8f, 2.7f, far), Vector3.one * .4f);
+            yield return Arm(0, Vector3.zero);
+            LookAt(new Vector3(0, 2f, far)); yield return Simulate(.05f);
+            var drum = me.Arsenal.Drum;
+            Assert.IsTrue(drum.InReach && drum.Beside, $"nothing in reach, with {parts} parts of monsters in front"); Assert.AreSame(branch, drum.Target.gameObject);
+        }
+
+        [UnityTest]
         public IEnumerator The_wheel_goes_back_and_forth_between_two_weapons()
         {
             yield return Arm(0, Vector3.zero);
@@ -286,6 +298,78 @@ namespace SwampMonsters.Tests
             yield return Simulate(2.5f, () => { if (me.Arsenal.Line) LookAt(new Vector3(0, 7.8f, 10)); if (me.Position.y > 8.6f) me.Controls.Move = Vector2.zero; });
             Debug.Log($"ended at {me.Position}");
             Assert.Greater(me.Position.y, 8.5f, "on top"); Assert.IsTrue(me.Grounded);
+        }
+
+        // Eaves, platforms, ledges on a wall: most of what there is to hook sticks out over nothing. Keep the button down and you
+        // are to stand on it, and not to hang underneath, whatever else you press.
+        [UnityTest]
+        public IEnumerator Hauled_to_a_ledge_that_sticks_out_you_end_up_on_it([Values(false, true)] bool pressing, [Values(6f, 13f)] float far, [Values("face", "underside")] string part)
+        {
+            const float High = 14f, Front = 14f;
+            Block(new Vector3(0, 15, Front + 3.45f), new Vector3(12, 30, 4)); Block(new Vector3(0, High - .3f, Front + .8f), new Vector3(12, .6f, 1.6f));
+            yield return Arm(0, new Vector3(1.5f, 0, Front - far));
+            yield return Onto(part == "face" ? new Vector3(0, High - .25f, Front) : new Vector3(0, High - .6f, Front + .7f), High, pressing);
+        }
+
+        [UnityTest]
+        public IEnumerator Hauled_to_a_platform_you_end_up_on_it([Values(false, true)] bool pressing, [Values(5f, 9f, 15f)] float far, [Values(-3f, 1.2f)] float side)
+        {
+            const float High = 9f, Front = 16f;
+            Block(new Vector3(0, High - .15f, Front + 2), new Vector3(4, .3f, 4));
+            yield return Arm(0, new Vector3(side, 0, Front - far));
+            yield return Onto(new Vector3(.4f, High - .1f, Front), High, pressing);
+        }
+
+        // Up a wall with one ledge above the other, the lower one sticking out a little further.
+        [UnityTest]
+        public IEnumerator A_ledge_you_brush_on_the_way_up_does_not_cost_you_the_wire([Values(false, true)] bool pressing, [Values(2.2f, 3f, 5f, 8f)] float far)
+        {
+            Block(new Vector3(0, 20, 16), new Vector3(16, 40, 4)); Block(new Vector3(0, 8.7f, 13.2f), new Vector3(16, .6f, 1.6f)); Block(new Vector3(0, 20.7f, 13.4f), new Vector3(16, .6f, 1.2f));
+            yield return Arm(0, new Vector3(.8f, 0, 12.4f - far));
+            yield return Onto(new Vector3(0, 20.75f, 12.8f), 21, pressing);
+        }
+
+        /// <summary>Hooks something and keeps the button down until standing, but no longer than it should take.</summary>
+        IEnumerator Onto(Vector3 hook, float high, bool pressing)
+        {
+            LookAt(hook);
+            yield return Simulate(.05f);
+            me.Controls.Cast = me.Controls.CastHeld = true;
+            if (pressing) me.Controls.Move = Vector2.up;
+            float took = 0; var caught = Vector3.zero;
+            bool On() => me.Grounded && me.Position.y > high + .6f;
+            for (; took < 2.6f && !On(); took += 1f / 60f) { yield return Simulate(1f / 60f); if (me.Arsenal.Line && me.Arsenal.Line.Latched) caught = me.Arsenal.Line.Hook.World; }
+            Debug.Log($"{took:0.00} s, now at {me.Position}, hooked at {caught}");
+            Assert.Less((caught - hook).magnitude, .4f, "hooked where it was meant to"); Assert.IsTrue(On(), $"on top, and not at {me.Position}");
+            me.Controls.Move = Vector2.zero;
+            yield return Simulate(.4f);
+            Assert.IsTrue(On(), $"and still there, and not at {me.Position}");
+        }
+
+        // Past the corner of a roof with your eyes on something else, and the wire in it only to go round.
+        [UnityTest]
+        public IEnumerator But_swinging_past_an_edge_you_swing_past_it()
+        {
+            Block(new Vector3(0, 19.85f, 12), new Vector3(6, .3f, 4));
+            yield return Arm(0, Vector3.zero);
+            yield return Float(new Vector3(-4.5f, 18.4f, 8.6f), Vector3.right * 15);
+            yield return Haul(new Vector3(0, 19.85f, 10));
+            float near = 99, slow = 99;
+            yield return Simulate(.5f, () => { me.Face(120, 40); near = Mathf.Min(near, (me.Position - new Vector3(0, 19.85f, 10)).magnitude); slow = Mathf.Min(slow, me.Velocity.magnitude); });
+            Debug.Log($"{near:0.0} m from it, never slower than {slow:0.0} m/s, now at {me.Position}");
+            Assert.Less(near, 2.6f, "close by"); Assert.Greater(slow, 9f); Assert.Less(me.Position.y, 19.9f, "not on top of it");
+        }
+
+        [UnityTest]
+        public IEnumerator Nobody_is_put_where_there_is_no_room_to_stand()
+        {
+            Block(new Vector3(0, 8.85f, 14), new Vector3(4, .3f, 4)); Block(new Vector3(0, 13.25f, 14), new Vector3(4, 6, 4));     // 1.25 m between the two
+            yield return Arm(0, new Vector3(0, 0, 3));
+            yield return Haul(new Vector3(.4f, 8.9f, 12), 1.8f, () => me.Controls.Move = Vector2.up);
+            Debug.Log($"at {me.Position}");
+            Assert.Less(me.Position.y, 9.2f, "still below"); Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "and still on the wire");
+            Assert.IsFalse(Physics.CheckCapsule(me.Position + Vector3.up * .5f, me.Position - Vector3.up * .5f, .3f, Layers.WorldMask, QueryTriggerInteraction.Ignore), $"stuck in something at {me.Position}");
+            Assert.Less(me.Velocity.magnitude, 12f, "not thrown about either");
         }
 
         [UnityTest]

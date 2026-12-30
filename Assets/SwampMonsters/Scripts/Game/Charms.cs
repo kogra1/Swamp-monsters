@@ -13,34 +13,43 @@ namespace SwampMonsters
         public Branch Branch;
         public int Most = 2;
         public Action<Player> Take;
+        /// <summary>The one place it is on offer in. Null is everywhere.</summary>
+        public Level? Only;
 
         public static readonly Color32[] Colors = { Paint.Hex(0xFF7A2E), Paint.Hex(0x5CE0C8), Paint.Hex(0xFFD23A), Paint.Hex(0xFF6FA8) };
 
         public static readonly Charm[] All =
         {
-            new() { Name = "HOME RUN", Line = "SWEEPS LAUNCH 35% HARDER", Branch = Branch.Hammer, Most = 3, Take = _ => Perks.Now.SweepForce *= 1.35f },
+            new() { Name = "HOME RUN", Only = Level.Swamp, Line = "SWEEPS LAUNCH 35% HARDER", Branch = Branch.Hammer, Most = 3, Take = _ => Perks.Now.SweepForce *= 1.35f },
             new() { Name = "WIDE LOAD", Line = "SLAMS REACH 30% FURTHER", Branch = Branch.Hammer, Take = _ => Perks.Now.SlamRadius *= 1.3f },
             new() { Name = "AFTERSHOCK", Line = "EVERY SLAM HITS THE GROUND TWICE", Branch = Branch.Hammer, Most = 1, Take = _ => Perks.Now.Aftershock = true },
             new() { Name = "SPLITTER", Line = "CUT THROUGH 50% MORE", Branch = Branch.Sword, Most = 3, Take = _ => Perks.Now.BladePower *= 1.5f },
             new() { Name = "LONG TOOTH", Line = "THE BLADE REACHES 25% FURTHER", Branch = Branch.Sword, Take = _ => Perks.Now.BladeReach *= 1.25f },
             new() { Name = "STEADY HAND", Line = "SLOW TIME LASTS TWICE AS LONG", Branch = Branch.Sword, Most = 1, Take = _ => Perks.Now.FocusTime *= 2f },
-            new() { Name = "HOT WIRE", Line = "WHATEVER THE WIRE HOLDS, IT BURNS", Branch = Branch.Wire, Take = _ => Perks.Now.WireHeat += 7f },
-            new() { Name = "STRONG ARM", Line = "THE WIRE PULLS 45% HARDER", Branch = Branch.Wire, Take = _ => Perks.Now.WireForce *= 1.45f },
-            new() { Name = "CHEESE CUTTER", Line = "A TIGHT WIRE SAWS TWICE AS FAST", Branch = Branch.Wire, Take = _ => Perks.Now.SawRate *= 2f },
-            new() { Name = "SPARE SPOOLS", Line = "TWO MORE WIRES TIED AT ONCE", Branch = Branch.Wire, Most = 1, Take = _ => Perks.Now.Ties += 2 },
+            new() { Name = "HOT WIRE", Only = Level.Swamp, Line = "WHATEVER THE WIRE HOLDS, IT BURNS", Branch = Branch.Wire, Take = _ => Perks.Now.WireHeat += 7f },
+            new() { Name = "STRONG ARM", Only = Level.Swamp, Line = "THE WIRE PULLS 45% HARDER", Branch = Branch.Wire, Take = _ => Perks.Now.WireForce *= 1.45f },
+            new() { Name = "CHEESE CUTTER", Only = Level.Swamp, Line = "A TIGHT WIRE SAWS TWICE AS FAST", Branch = Branch.Wire, Take = _ => Perks.Now.SawRate *= 2f },
+            new() { Name = "SPARE SPOOLS", Only = Level.Swamp, Line = "TWO MORE WIRES TIED AT ONCE", Branch = Branch.Wire, Most = 1, Take = _ => Perks.Now.Ties += 2 },
             new() { Name = "SWAMP HEART", Line = "30 MORE HEALTH, AND ALL OF IT BACK", Branch = Branch.Body, Take = p => { p.MaxHealth += 30; p.Heal(999); } },
             new() { Name = "QUICK MUD", Line = "RUN FASTER, DASH TWICE AS OFTEN", Branch = Branch.Body, Most = 1, Take = _ => { Perks.Now.Speed *= 1.14f; Perks.Now.DashRest *= .5f; } },
             new() { Name = "BIG TANK", Line = "GAS LASTS 50% LONGER", Branch = Branch.Body, Take = _ => Perks.Now.GasTank *= 1.5f },
             new() { Name = "THICK HIDE", Line = "TAKE A QUARTER LESS DAMAGE", Branch = Branch.Body, Take = _ => Perks.Now.DamageTaken *= .75f },
             new() { Name = "LEECH", Line = "EVERY CUT HEALS YOU A LITTLE", Branch = Branch.Body, Take = _ => Perks.Now.Leech += 2.5f },
-            new() { Name = "VOLATILE", Line = "MONSTERS KILLED BY A FALL EXPLODE", Branch = Branch.Hammer, Most = 1, Take = _ => Perks.Now.Volatile = true },
+            new() { Name = "VOLATILE", Only = Level.Swamp, Line = "MONSTERS KILLED BY A FALL EXPLODE", Branch = Branch.Hammer, Most = 1, Take = _ => Perks.Now.Volatile = true },
+            // Giants are not for throwing or tying up. These are for getting at them, and away from them.
+            new() { Name = "KNOCKOUT", Only = Level.Titans, Line = "GIANTS GO DOWN AFTER FEWER BLOWS", Branch = Branch.Hammer, Take = _ => Perks.Now.Stun *= 1.5f },
+            new() { Name = "RUN-UP", Only = Level.Titans, Line = "SPEED CUTS AND HITS 50% DEEPER", Branch = Branch.Sword, Take = _ => Perks.Now.Momentum *= 1.5f },
+            new() { Name = "FAST WINCH", Only = Level.Titans, Line = "THE WIRE HAULS YOU 25% FASTER", Branch = Branch.Wire, Take = _ => Perks.Now.Reel *= 1.25f },
+            new() { Name = "BIG JETS", Only = Level.Titans, Line = "GAS PUSHES 30% HARDER", Branch = Branch.Wire, Take = _ => Perks.Now.Thrust *= 1.3f },
+            new() { Name = "GREASED", Only = Level.Titans, Line = "WRIGGLE OUT OF A FIST TWICE AS FAST", Branch = Branch.Body, Most = 1, Take = _ => Perks.Now.Slip *= 2f },
+            new() { Name = "SECOND WIND", Only = Level.Titans, Line = "A CUT NECK HEALS YOU AND FILLS THE TANK", Branch = Branch.Body, Take = _ => Perks.Now.SecondWind += 12f },
         };
 
-        /// <summary>Three different ones, from different branches where possible, leaving out any already taken as often as allowed.</summary>
-        public static List<Charm> Draw(System.Random rng, IReadOnlyDictionary<Charm, int> taken, int count = 3)
+        /// <summary>Three different ones, from different branches where possible, leaving out any already taken as often as allowed and any that are no use here.</summary>
+        public static List<Charm> Draw(System.Random rng, IReadOnlyDictionary<Charm, int> taken, int count = 3, Level level = Level.Swamp)
         {
             var pool = new List<Charm>();
-            foreach (var c in All) if (!taken.TryGetValue(c, out int n) || n < c.Most) pool.Add(c);
+            foreach (var c in All) if ((c.Only ?? level) == level && (!taken.TryGetValue(c, out int n) || n < c.Most)) pool.Add(c);
             var hand = new List<Charm>();
             while (hand.Count < count && pool.Count > 0)
             {

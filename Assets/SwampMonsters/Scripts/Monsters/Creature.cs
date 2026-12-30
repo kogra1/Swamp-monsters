@@ -35,6 +35,8 @@ namespace SwampMonsters
         /// <summary>Seconds left before it starts to pull itself together.</summary>
         public float Stunned { get; private set; }
         public virtual bool InControl => Alive && Strength > .5f;
+        /// <summary>Getting along on its belly, for those that can.</summary>
+        protected virtual bool Crawling => false;
         /// <summary>How long it has been dragged, thrown or tripped by the wire, so kills can be credited to it.</summary>
         public float WiredAt = -99f;
         /// <summary>When its legs were last held together by a wire.</summary>
@@ -78,6 +80,16 @@ namespace SwampMonsters
             Core.Body.inertiaTensor *= 1f + 1.5f * (TotalMass - Core.Body.mass) / Core.Body.mass;
         }
 
+        /// <summary>For a part that grows later than the rest: makes it belong as much as they do.</summary>
+        protected void Settle(Chunk late)
+        {
+            late.transform.SetParent(transform, true);
+            late.Body.excludeLayers = Core.Body.excludeLayers;
+            foreach (var p in Parts) if (p && p != late) Physics.IgnoreCollision(p.Shell, late.Shell);
+            Weigh();
+            Steady();
+        }
+
         void Weigh() { TotalMass = 0; foreach (var p in Parts) TotalMass += p.Body.mass; }
 
         protected virtual void FixedUpdate()
@@ -97,6 +109,8 @@ namespace SwampMonsters
         Pass passing;
         Vector3 heldAt;
         float heldSince, squeezeUntil;
+        /// <summary>Seconds that takes. Something slow and wide needs longer.</summary>
+        protected virtual float SqueezeTime => .8f;
 
         /// <summary>
         /// Says how much of it goes through trees and rocks from now on. Something that has been trying to get to a player far
@@ -105,8 +119,8 @@ namespace SwampMonsters
         /// <param name="wants">Where it is trying to go, and how fast.</param>
         protected void Squeeze(Pass usual, Vector3 wants)
         {
-            if (wants.sqrMagnitude < 1f || !InControl || Time.time - WiredAt < 1f || Target is not { } prey || Maths.FlatDistance(prey.Position, Position) < 8f || Maths.FlatDistance(Position, heldAt) > .7f) { heldAt = Position; heldSince = Time.time; }
-            else if (Time.time - heldSince > 2f) { heldSince = Time.time; squeezeUntil = Time.time + .8f; }
+            if (wants.sqrMagnitude < 1f || !(InControl || Crawling) || Time.time - WiredAt < 1f || Target is not { } prey || Maths.FlatDistance(prey.Position, Position) < 8f || Maths.FlatDistance(Position, heldAt) > .7f) { heldAt = Position; heldSince = Time.time; }
+            else if (Time.time - heldSince > 2f) { heldSince = Time.time; squeezeUntil = Time.time + SqueezeTime; }
             var now = Time.time < squeezeUntil ? Pass.Everything : usual;
             if (now == passing) return;
             passing = now;
@@ -114,7 +128,7 @@ namespace SwampMonsters
         }
 
         /// <summary>Throws the whole body, limbs and all.</summary>
-        public void Fling(Vector3 change)
+        public virtual void Fling(Vector3 change)
         {
             foreach (var p in Parts) if (p) p.Body.AddForce(change, ForceMode.VelocityChange);
         }
@@ -130,6 +144,8 @@ namespace SwampMonsters
         public bool Flying(float within) => Time.time - FlungAt < within;
         /// <summary>Falls it takes of its own accord do it no harm.</summary>
         public virtual bool Jumps => false;
+        /// <summary>As good as scenery: the wire takes you to it, and not the other way round, and it takes speed to cut deep.</summary>
+        public virtual bool Giant => false;
         /// <summary>Things that float go where they are hit. Everything else needs to be lofted to get anywhere.</summary>
         public virtual bool Floats => false;
 
@@ -166,7 +182,8 @@ namespace SwampMonsters
             Drain(MaxVitality * (core ? share * 2.2f : LimbCost), by);
         }
 
-        public void LostPart(Chunk part)
+        /// <summary>A part has gone to pieces.</summary>
+        public virtual void LostPart(Chunk part)
         {
             Parts.Remove(part);
             if (!Alive) return;
@@ -242,8 +259,11 @@ namespace SwampMonsters
         {
             if (!Core) return;
             Fx.Goo(Core.Centre, Vector3.up, Core.Made, 40f);
-            Sfx.Play(Sound.Shriek, Core.Centre, 1f, Mathf.Clamp(2.2f - Mathf.Log10(Mathf.Max(1, TotalMass)) * .6f, .5f, 1.8f));
+            Cry();
         }
+
+        /// <summary>The last anybody hears of it.</summary>
+        protected virtual void Cry() => Sfx.Play(Sound.Shriek, Core.Centre, 1f, Mathf.Clamp(2.2f - Mathf.Log10(Mathf.Max(1, TotalMass)) * .6f, .5f, 1.8f));
 
         void OnDestroy() => All.Remove(this);
     }

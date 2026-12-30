@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
-    public enum Role : byte { Core, Limb, Head, Plate, Prop, Scrap }
+    public enum Role : byte { Core, Limb, Head, Plate, Prop, Scrap, Trunk }
 
     /// <summary>A solid with its meshes ready to use, so a whole swarm can share one set.</summary>
     public sealed class Mold
@@ -205,7 +205,7 @@ namespace SwampMonsters
             WasSplit?.Invoke(this, half, n, d, keepAbove);
             Fx.Goo(report.Centre, normal * (keepAbove ? -1 : 1), Made, Mathf.Sqrt(report.Area) * 26f);
             if (Owner) Owner.WasCut(this, half, share, by);
-            else if (half) Scraps.Add(half);
+            else if (half) { Scraps.Add(half); Spare(half); }
             return true;
         }
 
@@ -226,7 +226,7 @@ namespace SwampMonsters
             if (Health <= 0) return;
             float damage = blow.Damage * (blow.By is Source.Hammer or Source.Impact or Source.Blast or Source.Kick ? Made.Brittleness : Made.Hard ? .1f : 1f);
             Health -= damage;
-            Flash();
+            if (Owner || blow.By != Source.Impact) Flash();      // stones do not flinch when they land
             if (blow.Push != 0 && !Body.isKinematic) Body.AddForceAtPosition(blow.Direction * blow.Push, blow.Point, ForceMode.Impulse);
             var owner = Owner;
             if (owner) owner.WasHurt(this, blow, damage);
@@ -264,11 +264,15 @@ namespace SwampMonsters
                 c.Body.linearVelocity = Body.linearVelocity + away + (c.Centre - centre).normalized * Random.Range(2f, 5f) + Vector3.up * 2f;
                 c.Body.angularVelocity = Random.insideUnitSphere * 12f;
                 Scraps.Add(c);
+                Spare(c);
             }
             Fx.Goo(centre, Vector3.up, Made, 14f + Poly.Volume * 60f);
             Sfx.Play(Made.Hard ? Sound.Crack : Sound.Splat, centre);
             Remove();
         }
+
+        // What goes past monsters without touching them still does so in pieces.
+        void Spare(Chunk piece) => piece.Body.excludeLayers = Body.excludeLayers & Layers.MonsterMask;
 
         /// <summary>Lets go of everything and disappears.</summary>
         public void Remove()
@@ -289,6 +293,8 @@ namespace SwampMonsters
             if (other && Owner && other.Owner == Owner) return;
             var contact = hit.GetContact(0);
             float speed = Mathf.Abs(Vector3.Dot(hit.relativeVelocity, contact.normal));
+            // Bits of a giant are the only things heavy enough to bring a house down.
+            if (Made.Boils && hit.collider.gameObject.layer == Layers.Frail && hit.collider.GetComponentInParent<Frail>() is { } house) house.Struck(Body.mass * speed, -hit.relativeVelocity);
             if (speed > 3f) Fx.Thud(contact.point, contact.normal, Body.mass, speed, Made);
             if (Owner && speed > 3f) Owner.Bumped(this, hit, speed);
             if (Health <= 0) return;

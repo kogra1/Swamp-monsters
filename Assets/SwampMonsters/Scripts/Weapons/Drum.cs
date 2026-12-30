@@ -14,7 +14,7 @@ namespace SwampMonsters
         /// <summary>Looking this many degrees away from the hook, the drum winds at full speed, and no longer winds at all.</summary>
         const float WindWithin = 45f, SwingBeyond = 85f;
 
-        static readonly RaycastHit[] hits = new RaycastHit[32];
+        static readonly RaycastHit[] hits = new RaycastHit[96];
 
         readonly Arsenal arms;
         Wire line;
@@ -39,7 +39,12 @@ namespace SwampMonsters
         /// <summary>True when that is something that would come to you, and not the other way round.</summary>
         public bool Quarry => Loose(target);
 
-        static bool Loose(Collider it) => it && (it.GetComponentInParent<Creature>() || (it.TryGetComponent<Chunk>(out var c) && !c.Body.isKinematic));
+        static bool Loose(Collider it)
+        {
+            if (!it) return false;
+            var alive = it.GetComponentInParent<Creature>();
+            return alive ? !alive.Giant : it.TryGetComponent<Chunk>(out var c) && !c.Body.isKinematic;
+        }
 
         public void Tick(Controls c, float dt)
         {
@@ -172,11 +177,12 @@ namespace SwampMonsters
 
         void Sweep(Vector3 eye, Vector3 aim, float start, float radius, float end, ref float best)
         {
-            int n = Physics.SphereCastNonAlloc(eye + aim * start, radius, aim, hits, end - start, Layers.WorldMask | Layers.LeavesMask, QueryTriggerInteraction.Ignore);
+            int n = Physics.SphereCastNonAlloc(eye + aim * start, radius, aim, hits, end - start, Layers.WorldMask | Layers.LeavesMask | Layers.MonsterMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
                 if (hits[i].distance <= 0) continue;
                 var it = hits[i].collider;
+                if (it.gameObject.layer == Layers.Monster && Loose(it)) continue;      // nobody wants to catch a tick by mistake
                 var p = hits[i].point;
                 if (it is not MeshCollider { convex: false })
                     for (int k = 0; k < 2; k++) p = it.ClosestPoint(eye + aim * Mathf.Max(start, Vector3.Dot(p - eye, aim)));

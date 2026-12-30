@@ -45,6 +45,35 @@ namespace SwampMonsters.Tests
             yield return null;
         }
 
+        // ---- listening ----
+
+        static IEnumerable<AudioSource> Playing(Sound s) => GameObject.Find("Sounds").GetComponentsInChildren<AudioSource>().Where(v => v.clip && v.clip.name == s.ToString());
+
+        /// <summary>How loud something was played, wherever that was.</summary>
+        protected static float Loudness(Sound s) => Playing(s).Select(v => v.volume).DefaultIfEmpty(0).Max();
+
+        /// <summary>How loud something is to somebody who is here.</summary>
+        protected static float Heard(Sound s, Vector3 here) => Playing(s).Select(v => v.volume * Mathf.InverseLerp(v.maxDistance, v.minDistance, (v.transform.position - here).magnitude)).DefaultIfEmpty(0).Max();
+
+        /// <summary>Waits for the sounds to be made.</summary>
+        protected static IEnumerator Ready()
+        {
+            Sfx.Warm();
+            Sfx.Volume = .8f;
+            for (int i = 0; i < 400; i++) { Sfx.Play(Sound.Tick, Vector3.zero); if (Loudness(Sound.Tick) > 0) yield break; yield return new WaitForSecondsRealtime(.02f); }
+            Assert.Fail("no sound");
+        }
+
+        /// <summary>Everything gone but the floor, for another go in the same test.</summary>
+        protected static IEnumerator Clear()
+        {
+            foreach (var go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+                if (go.transform.parent == null && go.name != "TestFloor" && !go.name.Contains("tests runner")) Object.Destroy(go);
+            Creature.All.Clear();
+            Prey.Current = null;
+            yield return null;
+        }
+
         /// <summary>Steps physics directly, so a second of game time costs milliseconds.</summary>
         protected static IEnumerator Simulate(float seconds, System.Action each = null)
         {

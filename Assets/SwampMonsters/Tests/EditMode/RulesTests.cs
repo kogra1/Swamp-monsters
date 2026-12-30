@@ -35,6 +35,71 @@ namespace SwampMonsters.Tests
             }
         }
 
+        static float Size(Beast b) => b switch { Beast.Gawper => 1f, Beast.Bolter => 1.3f, Beast.Bulwark => 2.4f, Beast.Steeplejack => 9f, _ => throw new System.ArgumentException(b + " has no business in the town") };
+
+        [Test]
+        public void Giants_keep_coming_and_get_heavier()
+        {
+            float early = 0, late = 0;
+            for (int n = 1; n <= 40; n++)
+            {
+                var w = Wave.Number(n, new System.Random(n), Level.Titans);
+                Assert.IsNotEmpty(w.Queue, "wave " + n); Assert.IsNotEmpty(w.Title);
+                Assert.That(w.Crowd, Is.InRange(2, 6), "wave " + n); Assert.Greater(w.Every, 1f);
+                Assert.AreEqual(n % 6 == 0, w.Boss, "wave " + n); Assert.AreEqual(w.Boss, w.Queue.Contains(Beast.Steeplejack), "wave " + n);
+                if (n <= 5) early += w.Queue.Sum(Size) / 5; else if (n is > 12 and < 18) late += w.Queue.Sum(Size) / 5;
+            }
+            Assert.Greater(late, early * 1.7f);
+        }
+
+        [Test]
+        public void The_first_giants_are_the_common_sort_and_the_others_come_one_at_a_time()
+        {
+            var met = new HashSet<Beast>(); int kinds = 0;
+            for (int n = 1; n <= 6; n++)
+            {
+                var w = Wave.Number(n, new System.Random(1), Level.Titans);
+                var fresh = w.Queue.Where(met.Add).ToList();
+                Assert.LessOrEqual(fresh.Count, 1, "wave " + n); kinds += fresh.Count;
+                if (fresh.Count == 1) Assert.AreEqual(fresh[0], w.Queue[0], "and it comes first");
+                if (n == 1) Assert.AreEqual(Beast.Gawper, fresh[0]);
+                Assert.IsNotEmpty(w.Hint);
+            }
+            Assert.AreEqual(4, kinds);
+        }
+
+        [Test]
+        public void Giants_can_be_seen_a_long_way_off_whatever_the_light()
+        {
+            for (int n = 1; n <= 30; n++)
+            {
+                var m = Wave.Number(n, new System.Random(n), Level.Titans).Mood;
+                Assert.Less(m.Mist(60), .55f, "wave " + n); Assert.Greater(m.Mist(200), .8f, "but not for ever, wave " + n); Assert.AreEqual(28f, m.SunYaw, .1f, "the sun is in the breach");
+            }
+            Assert.Greater(Enumerable.Range(1, 12).Select(n => Wave.Number(n, new System.Random(n), Level.Titans).Mood.FogFar).Distinct().Count(), 3, "different lights");
+        }
+
+        [Test]
+        public void What_is_on_offer_is_of_use_where_it_is_offered()
+        {
+            string[] catching = { "HOT WIRE", "STRONG ARM", "CHEESE CUTTER", "SPARE SPOOLS", "HOME RUN", "VOLATILE" };
+            foreach (Level where in System.Enum.GetValues(typeof(Level)))
+            {
+                var rng = new System.Random(3);
+                var taken = new Dictionary<Charm, int>(); var seen = new HashSet<Charm>();
+                for (int i = 0; i < 60; i++)
+                {
+                    var hand = Charm.Draw(rng, taken, 3, where);
+                    foreach (var c in hand) { seen.Add(c); Assert.IsTrue(c.Only == null || c.Only == where, c.Name); }
+                    if (i < 5) Assert.AreEqual(3, hand.Select(c => c.Branch).Distinct().Count(), "three different kinds while there is plenty to choose from");
+                    if (hand.Count > 0) taken[hand[0]] = taken.GetValueOrDefault(hand[0]) + 1;
+                }
+                Assert.IsEmpty(Charm.Draw(rng, taken, 3, where));
+                Assert.GreaterOrEqual(seen.Count, 14, "enough to choose from");
+                foreach (var name in catching) Assert.AreEqual(where == Level.Swamp, seen.Any(c => c.Name == name), $"{name} in {where}");
+            }
+        }
+
         [Test]
         public void There_is_a_charm_for_everything_a_charm_can_change()
         {
@@ -99,7 +164,7 @@ namespace SwampMonsters.Tests
         public void The_lettering_can_write_everything_the_game_says()
         {
             var said = new List<string>(Charm.All.SelectMany(c => new[] { c.Name, c.Line }));
-            for (int n = 1; n < 40; n++) { var w = Wave.Number(n, new System.Random(n)); said.Add(w.Title); said.Add(w.Hint); }
+            foreach (Level where in System.Enum.GetValues(typeof(Level))) for (int n = 1; n < 40; n++) { var w = Wave.Number(n, new System.Random(n), where); said.Add(w.Title); said.Add(w.Hint); }
             said.AddRange(Hud.Says);
             said.Add("0123456789 +OLÉ X - . , ' ! ? % :");
             foreach (var text in said) foreach (char c in text) Assert.IsTrue(c == ' ' || Letters.Has(c), $"'{c}' in \"{text}\"");

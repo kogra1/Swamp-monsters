@@ -63,6 +63,17 @@ namespace SwampMonsters
 
         public void Join(Arsenal arms, Transform rig) { Arms = arms; Model = Build(rig); }
 
+        /// <summary>
+        /// How much harder a blow lands for the speed behind it. That only counts against giants: standing still you scratch
+        /// them, at a run it is an ordinary blow, and in full flight you go right through.
+        /// </summary>
+        protected float Rush(Chunk c)
+        {
+            if (!c.Owner || !c.Owner.Giant || Me.Holder) return 1f;      // whoever is being held has no way of moving, and good reason to hit hard
+            float speed = (Me.Velocity - c.Body.GetPointVelocity(Me.Position)).magnitude / 8f;
+            return speed < 1f ? Mathf.Lerp(.5f, 1f, speed) : 1f + (speed - 1f) * Perks.Now.Momentum;
+        }
+
         // ---- shared aiming ----
 
         protected static readonly Collider[] Near = new Collider[192];
@@ -70,7 +81,7 @@ namespace SwampMonsters
         protected struct Struck { public Chunk Chunk; public Vector3 Point; public float Off; }
         static readonly List<Struck> struck = new();
 
-        /// <summary>Everything in a ball in front of the player that is not behind a wall, nearest to the crosshair first.</summary>
+        /// <summary>Everything in a ball in front of the player that is not behind a wall, nearest to the crosshair first. A giant's neck is safe behind the rest of it as well.</summary>
         protected List<Struck> InFront(float distance, float radius, float cone)
         {
             struck.Clear();
@@ -86,6 +97,7 @@ namespace SwampMonsters
                 float off = Vector3.Angle(aim, to);
                 if (to.magnitude > .5f && off > cone) continue;
                 if (Physics.Linecast(eye, p, out var wall, Layers.WorldMask, QueryTriggerInteraction.Ignore) && wall.collider != Near[i] && (wall.point - p).sqrMagnitude > .04f) continue;
+                if (c.Owner is Titan giant && giant.Vital(c) && giant.Covers(c, eye, p)) continue;
                 struck.Add(new Struck { Chunk = c, Point = p, Off = off + to.magnitude * 6f });
             }
             struck.Sort((a, b) => a.Off.CompareTo(b.Off));

@@ -9,7 +9,7 @@ namespace SwampMonsters
         const int MaxPieces = 110;
         const float SinkTime = 2.6f;
 
-        struct Piece { public Chunk Chunk; public float Dies; public bool Sinking; }
+        struct Piece { public Chunk Chunk; public float Dies; public bool Sinking; public Vector3 Middle; }
 
         static Scraps instance;
         readonly List<Piece> pieces = new();
@@ -53,11 +53,24 @@ namespace SwampMonsters
                     p.Chunk.Shell.enabled = false;
                     p.Sinking = true;
                     p.Dies = Time.time + SinkTime;
+                    p.Middle = p.Chunk.transform.TransformPoint(p.Chunk.Poly.Bounds.center);
                     pieces[i] = p;
                 }
                 else if (Time.time > p.Dies) { Destroy(p.Chunk.gameObject); pieces.RemoveAt(i); }
-                else p.Chunk.transform.position += Vector3.down * (.45f * Time.fixedDeltaTime);
+                else if (p.Chunk.Made.Boils) Boil(p);
+                else p.Chunk.transform.position += Vector3.down * (Mathf.Max(.45f, p.Chunk.Poly.Bounds.extents.magnitude * 1.6f / SinkTime) * Time.fixedDeltaTime);
             }
+        }
+
+        // A leg as long as a bus does not sink into the mud. It goes up in steam, and shrinks to nothing about its own middle.
+        static void Boil(in Piece p)
+        {
+            var t = p.Chunk.transform;
+            var box = p.Chunk.Poly.Bounds;
+            float left = Mathf.Clamp01((p.Dies - Time.time) / SinkTime), size = box.extents.magnitude;
+            t.localScale = Vector3.one * Mathf.Max(.01f, Mathf.Sqrt(left));
+            t.position = p.Middle - t.TransformVector(box.center) + Vector3.down * (box.extents.y * .2f * (1f - left));
+            if (Random.value < Mathf.Min(.5f, size * .16f)) Fx.Puff(p.Middle + Random.insideUnitSphere * (size * .6f * left), Vector3.up * Random.Range(1.5f, 4f), Mathf.Clamp(size * .2f, .12f, 1.1f), .8f);
         }
     }
 }

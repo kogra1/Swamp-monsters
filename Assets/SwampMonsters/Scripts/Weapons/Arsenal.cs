@@ -15,6 +15,8 @@ namespace SwampMonsters
         public Drum Drum { get; private set; }
         public Weapon[] Rack { get; private set; }
         public int Index { get; private set; }
+        /// <summary>Which weapon is out to begin with.</summary>
+        [NonSerialized] public int First;
         public Weapon Held => Rack[Index];
         public LineArt Guide { get; private set; }
 
@@ -43,6 +45,7 @@ namespace SwampMonsters
             Rack = new Weapon[] { Hammer = new Hammer(), Sword = new Sword() };
             Drum = new Drum(this);
             foreach (var w in Rack) w.Join(this, rig);
+            Index = First;
             spool = Models.Spool(rig);
             hook = Models.Loaded(rig);
             boot = Models.Boot(rig);
@@ -98,7 +101,7 @@ namespace SwampMonsters
                 if (next < 0) Held.Tick(c, dt);
                 if (c.Cycle != 0) Pick((next >= 0 ? next : Index) + c.Cycle);
                 if (c.Kick) Kick();
-                Drum.Tick(c, dt);
+                if (Me.Holder) Drum.Idle(); else Drum.Tick(c, dt);
             }
             c.EndFrame();
 
