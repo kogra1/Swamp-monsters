@@ -20,6 +20,7 @@ Shader "Hidden/Swamp/Ink"
             float4 _SwampInk;       // x: line width in pixels, y: strength, z: hurt 0-1, w: focus 0-1
             float4 _SwampInkColor;
             float4 _SwampHurtColor;
+            float4 _SwampRush;      // xy: where the strokes run from, in half screen heights from the middle, z: how many 0-1, w: how many would go all the way round
 
             half4 Frag(Varyings i) : SV_Target
             {
@@ -51,6 +52,13 @@ Shader "Hidden/Swamp/Ink"
                 float2 q = (uv - 0.5) * 2;
                 float rad = length(q * float2(0.92, 1));
                 col *= 1 - 0.32 * smoothstep(0.75, 1.5, rad);
+
+                // Speed: pale strokes streaming in from the edges, drawn anew a dozen times a second. None in the middle, where you look.
+                float2 away = q * float2(_BlitTexture_TexelSize.z / _BlitTexture_TexelSize.w, 1) - _SwampRush.xy;
+                float ray = atan2(away.y, away.x) / 6.28318 * _SwampRush.w, drawn = floor(_Time.y * 13);
+                float begins = 1.15 - 0.45 * _SwampRush.z + 0.45 * Hash21(float2(drawn, floor(ray) + 7)), width = min(0.42, (rad - begins) * 0.75);
+                float stroke = step(1 - 0.75 * _SwampRush.z, Hash21(float2(floor(ray), drawn))) * (1 - Edge(width, abs(frac(ray) - 0.5))) * step(0, width);
+                col = lerp(col, float3(1, 0.96, 0.84), stroke * step(0.01, _SwampRush.z) * (0.3 + 0.35 * _SwampRush.z));
 
                 // Focus: colour drains toward the edges of the view.
                 float grey = dot(col, float3(0.3, 0.55, 0.15));

@@ -8,7 +8,11 @@ namespace SwampMonsters
     public static class Layers
     {
         public const int World = 0, Player = 8, Monster = 9, Scrap = 10, ViewModel = 11;
-        public const int WorldMask = 1 << World, MonsterMask = 1 << Monster, ScrapMask = 1 << Scrap;
+        /// <summary>Treetops. A hook holds in them, and everything else goes straight through.</summary>
+        public const int Leaves = 12;
+        /// <summary>The land itself. Everything that stands on it is <see cref="World"/>.</summary>
+        public const int Ground = 13;
+        public const int Scenery = 1 << World, WorldMask = Scenery | 1 << Ground, MonsterMask = 1 << Monster, ScrapMask = 1 << Scrap, LeavesMask = 1 << Leaves;
         public const int Hittable = MonsterMask | ScrapMask;
         public const int Solid = WorldMask | MonsterMask | ScrapMask;
 
@@ -18,7 +22,7 @@ namespace SwampMonsters
         {
             changed.Clear();
             Ignore(Player, Scrap);   // walking over giblets should not trip you
-            for (int i = 0; i < 32; i++) Ignore(ViewModel, i);
+            for (int i = 0; i < 32; i++) { Ignore(ViewModel, i); Ignore(Leaves, i); }
         }
 
         /// <summary>Puts the project's own layer settings back, for whatever scene comes next.</summary>
@@ -42,6 +46,10 @@ namespace SwampMonsters
         public static Func<float, float, float> Height;
         /// <summary>Bends a wanted ground velocity around trees and pools. Set by the world; does nothing in an empty one.</summary>
         public static Func<Vector3, Vector3, float, Vector3> Steer;
+        /// <summary>Whether something this wide could walk straight from one place to the other.</summary>
+        public static Func<Vector3, Vector3, float, bool> Clear;
+        /// <summary>How high the thing is that you would land on: a platform if there is one under this point, or the land.</summary>
+        public static Func<Vector3, float> Floor;
         public static float WaterLevel;
 
         public static float At(Vector3 p) => Height(p.x, p.z);
@@ -54,7 +62,7 @@ namespace SwampMonsters
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        public static void Reset() { Height = (_, _) => 0f; Steer = (_, v, _) => v; WaterLevel = -1000f; }
+        public static void Reset() { Height = (_, _) => 0f; Steer = (_, v, _) => v; Clear = (_, _, _) => true; Floor = At; WaterLevel = -1000f; }
 
         static Terra() => Reset();
     }
@@ -95,6 +103,18 @@ namespace SwampMonsters
 
         /// <summary>Launch velocity that lands on the target after the given time.</summary>
         public static Vector3 Lob(Vector3 from, Vector3 to, float time) => (to - from) / time - Physics.gravity * (time * .5f);
+
+        /// <summary>Launch velocity for a leap that is no higher than it has to be, and how long it takes. Going up, it clears the edge and comes down on top.</summary>
+        /// <param name="least">The shortest it may take.</param>
+        public static Vector3 Jump(Vector3 from, Vector3 to, float least, out float time)
+        {
+            const float clear = 1.2f;
+            float g = -Physics.gravity.y, up = to.y - from.y;
+            time = least;
+            if (up > .8f) time = Mathf.Max(least, Mathf.Sqrt(2 * (up + clear) / g) + Mathf.Sqrt(2 * clear / g));
+            else if (up < -1.5f) time = Mathf.Max(least, Mathf.Sqrt(-2 * up / g) + .15f);
+            return Lob(from, to, time);
+        }
 
         /// <summary>
         /// Where the middle joint of a two-part limb goes so the tip reaches the target. The bend points toward the pole.

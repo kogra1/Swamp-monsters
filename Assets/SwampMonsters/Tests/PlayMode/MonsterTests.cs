@@ -28,7 +28,7 @@ namespace SwampMonsters.Tests
             Layers.Configure();
             Terra.Reset();
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            floor.name = "TestFloor";
+            floor.name = "TestFloor"; floor.layer = Layers.Ground;
             floor.transform.localScale = new Vector3(200, 2, 200);
             floor.transform.position = Vector3.down;
             Prey.Current = null;

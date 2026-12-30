@@ -12,6 +12,10 @@ namespace SwampMonsters
         static readonly Color32 Red = Paint.Hex(0xD9304F), Deep = Paint.Hex(0x8E1B45), Cream = Paint.Hex(0xF7C98B), Shank = Paint.Hex(0x4A2A5E);
         static readonly Substance Meat = Substance.Flesh(Paint.Hex(0xB8E04A), Paint.Hex(0x8E1B45), Paint.Hex(0xF2FFB0), 210f, .3f);
 
+        public override bool Jumps => true;
+        /// <summary>How far up it can leap. The lower platforms are in reach; the ones between the big trees are not.</summary>
+        const float Highest = 9.5f;
+
         float cooldown, circle, leapEnds;
         bool crouched, bit;
 
@@ -47,11 +51,32 @@ namespace SwampMonsters
         }
 
         /// <summary>Thrown clear of whatever it was sitting on.</summary>
-        public void Leap(Vector3 velocity)
+        public void Leap(Vector3 velocity, float seconds = .7f)
         {
-            AirborneUntil = Time.time + .7f;
-            cooldown = 1.2f;
+            AirborneUntil = Time.time + seconds;
+            cooldown = seconds + .5f;
             foreach (var p in Parts) p.Body.linearVelocity = velocity;
+        }
+
+        /// <summary>Whether it would get there without hitting its head on the way.</summary>
+        bool Free(Vector3 velocity, float seconds)
+        {
+            const int steps = 8;
+            var at = Position;
+            for (int i = 1; i <= steps; i++)
+            {
+                float t = seconds * .94f * i / steps;
+                var next = Position + velocity * t + Physics.gravity * (t * t * .5f);
+                if (Physics.SphereCast(at, .28f, next - at, out _, (next - at).magnitude, Layers.Scenery, QueryTriggerInteraction.Ignore)) return false;
+                at = next;
+            }
+            return true;
+        }
+
+        Vector3 Aim(IPrey prey, float dist, out float seconds)
+        {
+            float least = Mathf.Clamp(dist / 11f, .32f, .62f);
+            return Maths.Jump(Position, prey.Position + prey.Velocity * (least * .1f) + Vector3.up * .35f, least, out seconds);
         }
 
         protected override void Think(float dt)
@@ -63,6 +88,8 @@ namespace SwampMonsters
             var to = (prey.Position - Position).Flat();
             float dist = to.magnitude;
             var dir = to / Mathf.Max(.01f, dist);
+            // To get up to somebody it needs a run at it, from far enough out to come down on top.
+            float up = prey.Position.y - Position.y, ring = up > 2f && up < Highest ? Mathf.Min(8.5f, 4.6f + up * .45f) : 4f;
 
             if (Time.time < leapEnds)
             {
@@ -70,7 +97,7 @@ namespace SwampMonsters
                 {
                     bit = true;
                     prey.Hurt(8f, dir * 3.5f, Title);
-                    Fling(-dir * 7f + Vector3.up * 2f - Core.Body.linearVelocity * .6f);
+                    Fling(-dir * (aloft ? 3f : 7f) + Vector3.up * 2f - Core.Body.linearVelocity * .6f);
                 }
                 return;
             }
@@ -82,17 +109,20 @@ namespace SwampMonsters
                 Lift = -.2f;
                 if (cooldown > 0) return;
                 crouched = false; Lift = 0; bit = false;
-                float t = Mathf.Clamp(dist / 11f, .32f, .62f);
+                var v = Aim(prey, dist, out float t);
                 leapEnds = AirborneUntil = Time.time + t + .12f;
-                var v = Maths.Lob(Position, prey.Position + prey.Velocity * (t * .1f) + Vector3.up * .35f, t);
                 foreach (var p in Parts) p.Body.linearVelocity = v;
                 cooldown = Random.Range(1.4f, 2.8f);
                 Sfx.Play(Sound.Shriek, Position, .5f, 1.9f);
                 return;
             }
-            if (dist < 5.5f && cooldown <= 0) { crouched = true; cooldown = .38f; return; }
-            float near = dist < 6f ? 1f : .35f;
-            Drive = (dir * (dist > 4f ? 1f : dist < 2.4f ? -.8f : .1f) + Vector3.Cross(Vector3.up, dir) * (circle * near)).normalized * WalkSpeed;
+            if (dist < ring + 1.5f && up < Highest && cooldown <= 0)
+            {
+                if (Free(Aim(prey, dist, out float t), t)) { crouched = true; cooldown = .38f; return; }
+                cooldown = .2f;      // not from here
+            }
+            float near = dist < ring + 2f ? 1f : .35f;
+            Drive = (dir * (dist > ring ? 1f : dist < ring - 1.6f ? -.8f : .1f) + Vector3.Cross(Vector3.up, dir) * (circle * near)).normalized * WalkSpeed;
             if (Random.value < dt * .5f) circle = -circle;
         }
     }

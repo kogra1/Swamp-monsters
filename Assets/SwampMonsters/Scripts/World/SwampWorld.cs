@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
-    /// <summary>Builds the whole swamp from a seed: land, water, trees, hazards and dressing.</summary>
+    /// <summary>Builds the whole swamp from a seed: land, water, giants and what hangs between them, hazards and dressing.</summary>
     public sealed class SwampWorld : MonoBehaviour
     {
         public static SwampWorld Current { get; private set; }
@@ -19,13 +19,20 @@ namespace SwampMonsters
 
         public int Seed = 11;
         public readonly List<Post> Posts = new();
+        /// <summary>Somewhere to stand that is not the ground: the middle of its top, and how far out it goes.</summary>
+        public struct Deck { public Vector3 At; public float Radius; }
+        public readonly List<Deck> Decks = new();
         public readonly List<SulphurPool> Pools = new();
         public Land Land { get; private set; }
+        /// <summary>Where the player begins, and which way they look: between two of the stones, across the fire at the bones.</summary>
+        public (Vector3 at, float yaw) Start { get; private set; }
 
         System.Random rng;
         Vector3 noise;
         Texture2D heights;
         readonly List<UnityEngine.Object> owned = new();
+        readonly Dictionary<ConvexPoly, Mesh> shells = new();
+        Paths paths;
         readonly List<(Vector2 at, float r)> taken = new();
         readonly Dictionary<(int, int), (MeshPaint solid, MeshPaint soft)> sectors = new();
 
@@ -52,11 +59,15 @@ namespace SwampMonsters
             noise = new Vector3(R(100, 900), R(100, 900), R(100, 900));
             Terra.WaterLevel = WaterLevel;
 
+            StakeOut();
             PlacePools();
             Land = new Land(75, 2f, Shape);
             Terra.Height = Land.At;
             Terra.Steer = Steer;
+            Terra.Clear = (from, to, girth) => paths.Clear(from, to, girth);
+            Terra.Floor = Floor;
             var ground = Solid("Ground", Land.ToMesh(GroundPaint), Look.Toon);
+            ground.layer = Layers.Ground;
             ground.AddComponent<MeshCollider>().sharedMesh = ground.GetComponent<MeshFilter>().sharedMesh;
             heights = Land.ToTexture(out var rect);
             owned.Add(heights);
@@ -65,12 +76,19 @@ namespace SwampMonsters
 
             BuildWater();
             Shrine();
+            const float step = 6.2832f / Stones;
+            var p = Polar((Mathf.Round((Mathf.Atan2(-bones.y, -bones.x) - FirstStone) / step - .5f) + .5f) * step + FirstStone, 7.4f);
+            Start = (new Vector3(p.x, Land.At(p.x, p.y), p.y), Mathf.Atan2(-p.x, -p.y) * Mathf.Rad2Deg);
+            Forest();
+            for (int i = 0; i < 5; i++)
+                if (Spot(i < 2 ? 12.8f : 25f, i < 2 ? 16f : 38f, 3.4f, -1f, 3f, out var at)) Heights.Stack(this, rng, at, i < 2 ? R(5f, 6.5f) : R(8f, 13f));
             Trees();
             Rocks();
             Lanterns();
             Stakes();
             Puffcaps();
             Clutter();
+            paths = new Paths(this);
             foreach (var (key, s) in sectors)
             {
                 Solid($"Scenery {key.Item1},{key.Item2}", s.solid.Build(), Look.Toon);
@@ -88,11 +106,98 @@ namespace SwampMonsters
             return go;
         }
 
-        (MeshPaint solid, MeshPaint soft) Sector(Vector3 p)
+        internal (MeshPaint solid, MeshPaint soft) Sector(Vector3 p)
         {
             var key = (Mathf.FloorToInt(p.x / 30f), Mathf.FloorToInt(p.z / 30f));
             if (!sectors.TryGetValue(key, out var s)) sectors[key] = s = (new MeshPaint(), new MeshPaint());
             return s;
+        }
+
+        // ---- the big things ----
+
+        const int Inner = 5;
+        /// <summary>Where the giant trees stand: first the ones round the clearing, in order, then the ones further out.</summary>
+        readonly List<Vector2> giants = new();
+        Vector2 bones;
+
+        static Vector2 Polar(float a, float d) => new(Mathf.Cos(a) * d, Mathf.Sin(a) * d);
+
+        // They choose their places first. Everything else, down to the lie of the land, goes round them.
+        void StakeOut()
+        {
+            taken.Add((Vector2.zero, 9f));
+            float spin = R(0, 6.283f), first = 0, second = 0;
+            for (int i = 0; i < Inner; i++)
+            {
+                float a = spin + i * 6.2832f / Inner + R(-.16f, .16f);
+                if (i == 0) first = a; else if (i == 1) second = a;
+                Stand(a, R(17f, 20f));
+            }
+            // The bones lie between the first two, and look in.
+            float gap = (first + second) * .5f;
+            bones = Polar(gap, 31.5f);
+            foreach (float d in new[] { 36f, 31f, 26f, 20.5f }) taken.Add((Polar(gap, d), d < 22 ? 4f : 5.6f));
+            for (int i = 1; i < 9; i++) Stand(gap + i * 6.2832f / 9 + R(-.14f, .14f), R(31f, 41f));
+
+            void Stand(float a, float d)
+            {
+                giants.Add(Polar(a, d));
+                taken.Add((Polar(a, d), 5f));
+            }
+        }
+
+        static readonly (int top, int under, int cap, int glow)[] foliage =
+        {
+            (0x8DA03E, 0x4F6B45, 0xE07B45, 0xFFB45A), (0xC98A35, 0x8A4F3A, 0x3FA08F, 0x3FE0C5), (0x5F8F52, 0x35564F, 0xD8586A, 0xFF8A9A), (0xA9A33F, 0x5E6B38, 0xC9793A, 0xFFD25A), (0xB5562E, 0x6E3340, 0x4C9C86, 0x6AF0B8),
+        };
+
+        Stamp Giant(int i, float keep, float reach)
+        {
+            var (top, under, cap, glow) = foliage[i % foliage.Length];
+            return Giants.Grow(Seed + 100 + i, Paint.Hex(top), Paint.Hex(under), Paint.Hex(cap), Paint.Hex(glow, .85f), keep, reach);
+        }
+
+        void Forest()
+        {
+            var plain = new List<Stamp>();
+            var middle = new Vector3[Inner];
+            var trunk = new float[Inner];
+            var ways = new List<float>[Inner];
+            for (int i = 0; i < giants.Count; i++)
+            {
+                var at = new Vector3(giants[i].x, Land.At(giants[i].x, giants[i].y), giants[i].y);
+                bool inner = i < Inner, house = !inner && (i - Inner) % 3 == 1;
+                float keep = inner ? R(13f, 13.8f) - at.y : house ? R(8f, 11f) : 0;    // the inner ones level with each other, for the bridges
+                Stamp s;
+                if (keep > 0 || plain.Count < 3) s = Giant(i, keep, inner ? 6.5f : 9f);
+                else s = plain[rng.Next(plain.Count)];
+                if (keep == 0 && !plain.Contains(s)) plain.Add(s);
+                var turn = Plant(s, at, keep > 0 ? 1f : R(.9f, 1.1f), true);
+                if (keep == 0) continue;
+                var (c, r) = s.TrunkAt(keep);
+                var deck = at + turn * c;
+                if (house) Heights.House(this, rng, deck, r);
+                else { middle[i] = deck; trunk[i] = r; ways[i] = new List<float>(); }
+            }
+            // Bridges on three of the five gaps, never over the bones.
+            int missing = rng.Next(1, Inner);
+            for (int i = 1; i < Inner; i++)
+            {
+                if (i == missing) continue;
+                int k = (i + 1) % Inner;
+                var way = (middle[k] - middle[i]).Flat().normalized;
+                Heights.Bridge(this, rng, middle[i] + way * (trunk[i] + 1.8f), middle[k] - way * (trunk[k] + 1.8f));
+                ways[i].Add(Mathf.Atan2(way.z, way.x));
+                ways[k].Add(Mathf.Atan2(-way.z, -way.x));
+            }
+            for (int i = 0; i < Inner; i++) Heights.Platform(this, rng, middle[i], trunk[i], trunk[i] + 1.9f, ways[i].ToArray());
+            Heights.Bones(this, rng, new Vector3(bones.x, Mathf.Max(0, Land.At(bones.x, bones.y)), bones.y), Mathf.Atan2(-bones.x, -bones.y) * Mathf.Rad2Deg);
+            // More of them out in the fog.
+            for (int i = 0; i < 14; i++)
+            {
+                var p = Polar((i + R(.1f, .9f)) * 6.2832f / 14, R(57f, 75f));
+                Plant(plain[rng.Next(plain.Count)], new Vector3(p.x, Mathf.Max(-.5f, Land.At(p.x, p.y)), p.y), R(.95f, 1.4f), false);
+            }
         }
 
         // ---- land ----
@@ -116,14 +221,24 @@ namespace SwampMonsters
         float Shape(float x, float z)
         {
             float h = RawHeight(x, z);
+            var here = new Vector2(x, z);
+            foreach (var g in giants) Raise(g, .8f, 3.6f, 8f);
+            Raise(bones, .2f, 6f, 11f);
             foreach (var (at, r, rim) in pools)
             {
-                float d = Vector2.Distance(at, new Vector2(x, z));
+                float d = Vector2.Distance(at, here);
                 if (d > r + 5f) continue;
                 h = Mathf.Lerp(rim, h, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(r + .5f, r + 5f, d)));
                 if (d < r) h = rim - 1.35f * (1f - d * d / (r * r));
             }
             return h;
+
+            // Trees grow on the dry bits, or the dry bits are where the trees are.
+            void Raise(Vector2 at, float least, float inner, float outer)
+            {
+                float d = Vector2.Distance(at, here);
+                if (d < outer) h = Mathf.Lerp(Mathf.Max(h, least), h, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(inner, outer, d)));
+            }
         }
 
         Color32 GroundPaint(Vector3 c, Vector3 n)
@@ -147,7 +262,7 @@ namespace SwampMonsters
             {
                 float a = R(0, 6.283f), d = R(17f, 36f), r = R(2.9f, 4.3f);
                 var at = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * d;
-                if (pools.Exists(p => Vector2.Distance(p.at, at) < 19f)) continue;
+                if (pools.Exists(p => Vector2.Distance(p.at, at) < 19f) || !Free(at, r + .6f)) continue;
                 pools.Add((at, r, Mathf.Max(.55f, RawHeight(at.x, at.y))));
                 taken.Add((at, r + 2.2f));
             }
@@ -196,6 +311,18 @@ namespace SwampMonsters
             c.radius = r; c.height = (b - a).magnitude + r * 2;
         }
 
+        /// <summary>Something to bump into, or to hook, in exactly the shape that is drawn.</summary>
+        internal void Shell(ConvexPoly shape, Vector3 at, Quaternion turn, float scale, int layer)
+        {
+            if (!shells.TryGetValue(shape, out var mesh)) owned.Add(shells[shape] = mesh = shape.ToColliderMesh());
+            var go = new GameObject("Shell") { layer = layer };
+            go.transform.SetParent(transform, false);
+            go.transform.SetPositionAndRotation(at, turn);
+            go.transform.localScale = Vector3.one * scale;
+            var c = go.AddComponent<MeshCollider>();
+            c.convex = true; c.sharedMesh = mesh;
+        }
+
         void Trees()
         {
             var big = new[]
@@ -204,24 +331,33 @@ namespace SwampMonsters
                 Flora.Cypress(Seed + 3, Paint.Hex(0x5F8F52), Paint.Hex(0x35564F)), Flora.Cypress(Seed + 4, Paint.Hex(0xA9A33F), Paint.Hex(0x5E6B38)), Flora.Cypress(Seed + 5, Paint.Hex(0xB5562E), Paint.Hex(0x6E3340)),
             };
             var dead = new[] { Flora.Dead(Seed + 11), Flora.Dead(Seed + 12), Flora.Dead(Seed + 13) };
-            for (int i = 0; i < 26; i++) if (Spot(14f, Radius - 1f, 2.6f, -.7f, 3f, out var p)) Tree(big[rng.Next(big.Length)], p, R(.85f, 1.2f), true);
-            for (int i = 0; i < 12; i++) if (Spot(12.5f, Radius, 1.8f, -.7f, 3f, out var p)) Tree(dead[rng.Next(dead.Length)], p, R(.9f, 1.3f), true);
-            for (int i = 0; i < 12; i++) if (Spot(13f, Radius - 6f, 1.4f, .1f, 3f, out var p)) Sapling.Plant(transform, p, R(0, 360), rng.Next());
+            for (int i = 0; i < 11; i++) if (Spot(15f, Radius - 1f, 2.4f, -.7f, 3f, out var p)) Plant(big[rng.Next(big.Length)], p, R(.8f, 1.15f), true);
+            for (int i = 0; i < 9; i++) if (Spot(12.5f, Radius, 1.8f, -.7f, 3f, out var p)) Plant(dead[rng.Next(dead.Length)], p, R(.9f, 1.3f), true);
+            for (int i = 0; i < 10; i++) if (Spot(13f, Radius - 6f, 1.4f, .1f, 3f, out var p)) Sapling.Plant(transform, p, R(0, 360), rng.Next());
             for (int i = 0; i < 60; i++)
             {
                 float a = R(0, 6.283f), d = R(Radius + 5f, 72f);
                 var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
                 p.y = Mathf.Max(-.5f, Land.At(p.x, p.z));
-                Tree(big[rng.Next(big.Length)], p, R(1f, 1.7f), false);
+                Plant(big[rng.Next(big.Length)], p, R(1f, 1.7f), false);
             }
         }
 
-        void Tree(Stamp s, Vector3 at, float scale, bool solid)
+        // Returns which way round it came to stand. The ones out past the edge are there to be hooked, but nobody will ever stand on one.
+        Quaternion Plant(Stamp s, Vector3 at, float scale, bool near)
         {
             var turn = Quaternion.Euler(0, R(0, 360), 0);
             var (wood, leaf) = Sector(at);
             s.Place(wood, leaf, at, turn, scale);
-            if (solid) AddPost(at + turn * s.TrunkA * scale, at + turn * s.TrunkB * scale, s.TrunkRadius * scale);
+            foreach (var (a, b, r) in s.Limbs) AddPost(at + turn * a * scale, at + turn * b * scale, r * scale);
+            foreach (var crown in s.Crowns) Shell(crown, at, turn, scale, Layers.Leaves);
+            if (!near) return turn;
+            foreach (var (shape, deck) in s.Ledges)
+            {
+                Shell(shape, at, turn, scale, Layers.World);
+                Decks.Add(new Deck { At = at + turn * deck.At * scale, Radius = deck.Radius * scale });
+            }
+            return turn;
         }
 
         void Rocks()
@@ -239,28 +375,23 @@ namespace SwampMonsters
                 p.y += size * .15f;
                 m.Solid(k, p, turn, size);
                 if (size < .5f) continue;
-                var go = new GameObject("Rock") { layer = Layers.World };
-                go.transform.SetParent(transform, false);
-                go.transform.SetPositionAndRotation(p, turn);
-                go.transform.localScale = Vector3.one * size;
-                var shell = k.ToColliderMesh();
-                owned.Add(shell);
-                var c = go.AddComponent<MeshCollider>();
-                c.convex = true; c.sharedMesh = shell;
+                Shell(k, p, turn, size, Layers.World);
                 AddPost(p, p + Vector3.up * size * .1f, size * .72f, false);
             }
         }
 
+        const int Stones = 7;
+        const float FirstStone = .3f;
+
         void Shrine()
         {
-            taken.Add((Vector2.zero, 9f));
             var m = Sector(Vector3.zero).solid;
             float y = Land.At(0, 0);
             Color32 stone = Paint.Hex(0xA39CA8), dark = Paint.Hex(0x6A6078);
             Func<Vector3, Vector3, Color32> paint = (n, p) => Paint.Vary(n.y > .6f ? Paint.Hex(0xBDB6A8) : p.y < .5f ? dark : stone, p, .09f);
-            for (int i = 0; i < 7; i++)
+            for (int i = 0; i < Stones; i++)
             {
-                float a = i * 6.283f / 7f + .3f;
+                float a = i * 6.283f / Stones + FirstStone;
                 var p = new Vector3(Mathf.Cos(a) * 6.6f, 0, Mathf.Sin(a) * 6.6f);
                 p.y = Land.At(p.x, p.z) - .3f;
                 float tall = i == 2 ? 1.1f : R(2f, 3.1f);
@@ -357,43 +488,72 @@ namespace SwampMonsters
         {
             float speed = want.magnitude;
             if (speed < .1f) return want;
-            var dir = want / speed;
-            var push = Vector3.zero;
-            foreach (var p in Posts) Avoid(p.A, p.Radius + girth);
-            foreach (var p in Pools) Avoid(p.transform.position, p.Radius + girth + .8f);
-            if (push == Vector3.zero) return want;
-            return (dir + push).normalized * speed;
-
-            void Avoid(Vector3 o, float r)
+            if (Prey.Current is { } prey)
             {
-                var to = (o - at).Flat();
-                float d = to.magnitude, look = r + 2.6f;
-                if (d > look || d < .01f) return;
-                float ahead = Vector3.Dot(to / d, dir);
-                if (ahead < -.2f && d > r) return;
-                float near = 1f - Mathf.Clamp01((d - r) / 2.6f);
-                var side = Vector3.Cross(Vector3.up, to / d);
-                if (Vector3.Dot(side, dir) < 0) side = -side;
-                push += side * (near * 1.6f) - to / d * (near * near * 1.4f);
+                // On the way to the player it goes round what is in the way, with whatever it adds to that by itself.
+                var there = (prey.Position - at).Flat();
+                float far = there.magnitude;
+                if (far > 1.5f && Vector3.Dot(there, want) > .3f * far * speed)
+                    return Quaternion.AngleAxis(Vector3.SignedAngle(there, paths.Way(at, prey.Position, girth), Vector3.up), Vector3.up) * want;
             }
+            return paths.Round(at, want, girth);
         }
 
-        /// <summary>A place on the edge of the bog for a monster to climb out of, away from the player.</summary>
-        public Vector3 RandomEdge(Vector3 awayFrom, System.Random r)
+        // The land, or the highest platform that is not above this point. Feet may have sunk in a little, so half a metre is forgiven.
+        float Floor(Vector3 p)
+        {
+            float best = Land.At(p.x, p.z);
+            if (p.y < best + 2f) return best;
+            foreach (var d in Decks) if (d.At.y > best && d.At.y < p.y + .5f && Maths.FlatDistance(d.At, p) < d.Radius) best = d.At.y;
+            return best;
+        }
+
+        // Legs need some room as well.
+        bool Fits(Vector3 p, float girth) => paths.Roomy(p, girth) && paths.Roomy(p, 1.7f);
+
+        /// <summary>The nearest place to this one with room for something this wide.</summary>
+        public Vector3 Room(Vector3 near, float girth = 1f)
+        {
+            var p = near;
+            for (int i = 0; i < 400; i++)
+            {
+                p = near + Quaternion.Euler(0, i * 137.5f, 0) * Vector3.forward * (.6f * Mathf.Sqrt(i));      // in ever wider rounds
+                if (Fits(p, girth)) break;
+            }
+            p.y = Land.At(p.x, p.z);
+            return p;
+        }
+
+        static bool Taken(Vector3 p, float girth)
+        {
+            foreach (var c in Creature.All) if (c.Core && Maths.FlatDistance(c.Position, p) < c.Reach + girth * 1.2f + .6f) return true;
+            return false;
+        }
+
+        /// <summary>A place on the edge of the bog for a monster to climb out of, away from the player and from other monsters.</summary>
+        /// <param name="girth">How wide it is.</param>
+        /// <param name="length">How far it reaches behind itself.</param>
+        public Vector3 RandomEdge(Vector3 player, System.Random r, float girth = 1f, float length = 0)
         {
             Vector3 best = Vector3.forward * (Radius - 6f);
             float score = -1;
-            for (int i = 0; i < 14; i++)
+            for (int i = 0, found = 0; i < 90 && found < 14; i++)
             {
                 float a = (float)r.NextDouble() * 6.283f, d = Mathf.Lerp(24f, Radius - 4f, (float)r.NextDouble());
                 var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
                 p.y = Land.At(p.x, p.z);
-                float far = Maths.FlatDistance(p, awayFrom);
+                float far = Maths.FlatDistance(p, player);
                 float s = Mathf.Min(far, 30f) + (p.y < 0 ? 8f : 0) + (float)r.NextDouble() * 6f;
-                if (far < 15f || Posts.Exists(o => Maths.FlatDistance(o.A, p) < o.Radius + 2f) || Pools.Exists(o => Maths.FlatDistance(o.transform.position, p) < o.Radius + 2f)) continue;
+                if (far < 17f || !Fits(p, girth) || Taken(p, girth)) continue;
+                var back = (p - player).Flat().normalized;
+                if (length > 0 && !(Free(p + back * (length * .5f)) && Free(p + back * length))) continue;
+                found++;
+                s -= Mathf.Max(0, paths.Walk(p, player, girth) - far * 1.35f);      // nobody likes to wait for a monster that is lost
                 if (s > score) { score = s; best = p; }
             }
             return best;
+
+            bool Free(Vector3 at) => paths.Roomy(at, girth) && !Taken(at, girth);
         }
     }
 }

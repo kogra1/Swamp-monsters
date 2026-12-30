@@ -295,13 +295,15 @@ namespace SwampMonsters
             // What it does to you does not hurt it, unless it was thrown at you. You running into it does.
             if (Owner && !Owner.Flying(3f) && hit.rigidbody && hit.rigidbody.TryGetComponent<IPrey>(out var you)) speed = Vector3.Dot(you.Velocity, contact.normal);
             if (speed < SafeImpactSpeed) return;
+            // They run into each other all the time. It takes somebody much bigger to hurt, or somebody who has been thrown.
+            if (other && Owner && other.Owner && !Owner.Flying(3f) && !other.Owner.Flying(3f) && other.Owner.TotalMass < Owner.TotalMass * 2.5f) return;
             if (other && Owner && Owner != other.Owner && (other.Owner ? other.Owner.Flying(3f) && other.Owner.FlungBy != Source.Impact : Time.time - other.Thrown < 3f))
             {
                 Owner.FlungBy = Source.Impact; Owner.FlungAt = Time.time;
                 Owner.Stagger(.7f);
             }
-            // A monster on its feet does not hurt itself by stamping. One that has been thrown does.
-            if (Owner && Owner.InControl && !hit.rigidbody) return;
+            // A monster on its feet does not hurt itself by stamping, nor a jumper by jumping. One that has been thrown does.
+            if (Owner && !hit.rigidbody && (Owner.InControl || (Owner.Jumps && !Owner.Flying(3f)))) return;
             float share = hit.rigidbody ? hit.rigidbody.mass / (hit.rigidbody.mass + Body.mass) : 1f;
             Hit(new Blow { Point = contact.point, Direction = contact.normal, Damage = (speed - SafeImpactSpeed) * ImpactDamage * share, By = Source.Impact });
         }

@@ -17,7 +17,7 @@ namespace SwampMonsters
         public float WireForce = 1f, SawRate = 1f, WireHeat = 0f;
         public int Ties = 3;
         // Body
-        public float Speed = 1f, DashRest = 1f, DamageTaken = 1f, Leech = 0f;
+        public float Speed = 1f, DashRest = 1f, DamageTaken = 1f, Leech = 0f, GasTank = 1f;
         /// <summary>Monsters that die by being thrown go off like a puffcap.</summary>
         public bool Volatile;
     }

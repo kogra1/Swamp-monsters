@@ -24,6 +24,7 @@ namespace SwampMonsters
             c.Owner = null;
             c.Role = Role.Scrap;
             c.gameObject.layer = Layers.Scrap;
+            c.Body.excludeLayers = 0;
             c.Body.solverIterations = 6;
             c.Body.solverVelocityIterations = 1;
             instance.pieces.Add(new Piece { Chunk = c, Dies = Time.time + (life > 0 ? life : Random.Range(9f, 15f)) });

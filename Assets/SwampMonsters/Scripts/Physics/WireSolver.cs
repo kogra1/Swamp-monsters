@@ -54,11 +54,22 @@ namespace SwampMonsters
             Measure();
         }
 
+        /// <summary>Puts the wire along a course that has been worked out already, pulled tight.</summary>
+        public void Lay(Vector3 a, List<Vector3> corners, Vector3 b)
+        {
+            RestLength = PathLength = Span.Along(a, corners, b);
+            Count = Mathf.Clamp(Mathf.RoundToInt(RestLength / SegmentLength), 1, MaxPoints - 1) + 1;
+            Span.Spread(a, corners, b, Points, Count);
+            Array.Copy(Points, prev, Count);
+            memory.Clear();
+            Contacts.Clear();
+        }
+
         /// <summary>Takes the way off the wire, for when a thrown end lands. Otherwise the rest flies on and lands in a heap.</summary>
         public void Settle() { for (int i = 0; i < Count; i++) prev[i] = Vector3.Lerp(Points[i], prev[i], .1f); }
 
-        /// <param name="thrown">1 while the A end is in the air, -1 while the B end is, otherwise 0.</param>
-        public void Step(float dt, Vector3 endA, Vector3 endB, WireObstacle[] obs, int obsCount, Func<float, float, float> ground, int thrown = 0)
+        /// <param name="thrown">Whether the B end is in the air. The rest of the wire follows it.</param>
+        public void Step(float dt, Vector3 endA, Vector3 endB, WireObstacle[] obs, int obsCount, Func<float, float, float> ground, bool thrown = false)
         {
             FitPointCount();
             obstacles = obs;
@@ -84,7 +95,7 @@ namespace SwampMonsters
                 Points[0] = Vector3.Lerp(a0, endA, t);
                 Points[last] = Vector3.Lerp(b0, endB, t);
 
-                if (thrown != 0) Trail(thrown, rest, last);
+                if (thrown) Trail(rest, last);
                 else if (!taut) Unkink(last);
                 for (int it = 0; it < 3; it++)
                 {
@@ -171,12 +182,11 @@ namespace SwampMonsters
 
         // Behind a thrown end the wire simply follows, each point the one in front. Relaxing it bit by bit is far too slow for
         // that: it piles up behind the hook in folds.
-        void Trail(int thrown, float rest, int last)
+        void Trail(float rest, int last)
         {
-            for (int k = 1; k < last; k++)
+            for (int i = last - 1; i > 0; i--)
             {
-                int i = thrown > 0 ? k : last - k, ahead = i - thrown;
-                var d = Points[i] - Points[ahead];
+                var d = Points[i] - Points[i + 1];
                 float len = d.magnitude;
                 if (len <= rest) break;
                 var move = d * (rest / len - 1f);

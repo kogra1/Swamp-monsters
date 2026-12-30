@@ -36,6 +36,22 @@ namespace SwampMonsters.Tests
         }
 
         [Test]
+        public void There_is_a_charm_for_everything_a_charm_can_change()
+        {
+            var perks = typeof(Perks).GetFields().Where(f => !f.IsStatic).ToList();
+            var changed = new HashSet<string>();
+            foreach (var c in Charm.All)
+            {
+                Perks.Reset();
+                var before = perks.Select(f => f.GetValue(Perks.Now)).ToList();
+                try { c.Take(null); } catch (System.NullReferenceException) { continue; }      // that one is for the player directly
+                for (int i = 0; i < perks.Count; i++) if (!perks[i].GetValue(Perks.Now).Equals(before[i])) changed.Add(perks[i].Name);
+            }
+            Perks.Reset();
+            Assert.IsEmpty(perks.Select(f => f.Name).Except(changed));
+        }
+
+        [Test]
         public void Charms_on_offer_differ_and_leave_out_what_you_have_enough_of()
         {
             var rng = new System.Random(4);
@@ -67,11 +83,24 @@ namespace SwampMonsters.Tests
             Assert.AreEqual(9, s.Multiplier, "and it has a ceiling");
         }
 
+        // Somebody swinging through the trees goes from one tip to the other every second.
+        [Test]
+        public void A_tip_goes_away_after_a_while_however_often_it_was_interrupted()
+        {
+            string[] a = { "A", "B" }, b = { "C", "D" };
+            var tips = new Tips(); float seen = 0, last = 0;
+            for (int i = 0; i < 60 * 60; i++) if (tips.Show(i / 60 % 2 == 0 ? a : b, 1 / 60f) > 0 && i / 60 % 2 == 0) { seen += 1 / 60f; last = i / 60f; }
+            Assert.That(seen, Is.InRange(8f, 16f)); Assert.Less(last, 34);
+            tips.Clear();
+            Assert.Greater(tips.Show(a, 1 / 60f), 0);
+        }
+
         [Test]
         public void The_lettering_can_write_everything_the_game_says()
         {
             var said = new List<string>(Charm.All.SelectMany(c => new[] { c.Name, c.Line }));
             for (int n = 1; n < 40; n++) { var w = Wave.Number(n, new System.Random(n)); said.Add(w.Title); said.Add(w.Hint); }
+            said.AddRange(Hud.Says);
             said.Add("0123456789 +OLÉ X - . , ' ! ? % :");
             foreach (var text in said) foreach (char c in text) Assert.IsTrue(c == ' ' || Letters.Has(c), $"'{c}' in \"{text}\"");
         }

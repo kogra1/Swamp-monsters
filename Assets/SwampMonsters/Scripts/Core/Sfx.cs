@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
-    public enum Sound { Thud, Knock, Crack, Splat, Slice, Clang, Step, Growl, Shriek, Hiss, Boom, Pop, Twang, Latch, Whoosh, Hurt, Splash, Reel, Slam, Bell, Tick, Heal }
+    public enum Sound { Thud, Knock, Crack, Splat, Slice, Clang, Step, Growl, Shriek, Hiss, Boom, Pop, Twang, Latch, Whoosh, Hurt, Splash, Reel, Slam, Bell, Tick, Cast, Gas, Jet, Wind, Rustle, Heal }
 
     /// <summary>Every sound effect, made from noise and sine waves when the game starts.</summary>
     public sealed class Sfx : MonoBehaviour
@@ -17,7 +17,11 @@ namespace SwampMonsters
         /// <summary>0 to 1.</summary>
         public static float Volume = .8f;
 
+        /// <summary>A sound without an end.</summary>
+        sealed class Drone { public AudioSource Voice; public float Want; }
+
         AudioSource[] voices;
+        readonly Dictionary<Sound, Drone> drones = new();
         int next;
         readonly Dictionary<Sound, float> last = new();
 
@@ -32,17 +36,25 @@ namespace SwampMonsters
             DontDestroyOnLoad(gameObject);
             baking ??= Task.Run(Bake);
             voices = new AudioSource[Voices];
-            for (int i = 0; i < Voices; i++)
-            {
-                var s = new GameObject("Voice").AddComponent<AudioSource>();
-                s.transform.SetParent(transform, false);
-                s.playOnAwake = false; s.spatialBlend = .88f; s.rolloffMode = AudioRolloffMode.Linear; s.minDistance = 3f; s.maxDistance = 58f; s.dopplerLevel = 0; s.spread = 40f;
-                voices[i] = s;
-            }
+            for (int i = 0; i < Voices; i++) voices[i] = Voice();
+        }
+
+        AudioSource Voice()
+        {
+            var s = new GameObject("Voice").AddComponent<AudioSource>();
+            s.transform.SetParent(transform, false);
+            s.playOnAwake = false; s.spatialBlend = .88f; s.rolloffMode = AudioRolloffMode.Linear; s.minDistance = 3f; s.maxDistance = 58f; s.dopplerLevel = 0; s.spread = 40f;
+            return s;
         }
 
         void Update()
         {
+            foreach (var d in drones.Values)
+            {
+                d.Voice.volume = Mathf.MoveTowards(d.Voice.volume, d.Want, Real.Delta * 5f);
+                d.Want = 0;
+                if (d.Voice.volume <= 0) d.Voice.Stop(); else if (!d.Voice.isPlaying) d.Voice.Play();
+            }
             if (clips != null || !baking.IsCompleted) return;
             if (baking.IsFaulted) { Debug.LogException(baking.Exception); enabled = false; return; }
             var raw = baking.Result;
@@ -69,8 +81,25 @@ namespace SwampMonsters
             v.transform.position = at;
             v.clip = clips[(int)s][UnityEngine.Random.Range(0, clips[(int)s].Length)];
             v.volume = volume * Volume;
-            v.pitch = pitch * UnityEngine.Random.Range(.94f, 1.06f) * Mathf.Lerp(.55f, 1f, Mathf.Clamp01(Time.timeScale * 1.5f));    // slow motion sounds slow
+            v.pitch = pitch * UnityEngine.Random.Range(.94f, 1.06f) * Drag;
             v.Play();
+        }
+
+        // Slow motion sounds slow.
+        static float Drag => Mathf.Lerp(.55f, 1f, Mathf.Clamp01(Time.timeScale * 1.5f));
+
+        /// <summary>For the sounds that go on, the gas and the wind. They last for as long as this is called every frame, and fade when it is not.</summary>
+        public static void Keep(Sound s, float volume, float pitch = 1f)
+        {
+            if (!it || clips == null) return;
+            if (!it.drones.TryGetValue(s, out var d))
+            {
+                it.drones[s] = d = new Drone { Voice = it.Voice() };
+                d.Voice.spatialBlend = 0; d.Voice.loop = true; d.Voice.volume = 0;
+                d.Voice.clip = clips[(int)s][0];
+            }
+            d.Want = volume * Volume;
+            d.Voice.pitch = pitch * Drag;
         }
 
         static float[][][] Bake()
@@ -132,6 +161,20 @@ namespace SwampMonsters
             int fade = Mathf.Min(d.Length / 4, Rate / 60);
             for (int i = 0; i < d.Length; i++) d[i] *= peak / top * Mathf.Min(1f, (d.Length - 1 - i) / (float)fade) * Mathf.Min(1f, i / 24f);
             return d;
+        }
+
+        /// <summary>A stretch of noise whose end runs on into its beginning.</summary>
+        static float[] Endless(float seconds, Func<float, float> f)
+        {
+            int blend = Rate / 5;
+            var d = new float[(int)(seconds * Rate)];
+            for (int i = 0; i < d.Length + blend; i++)
+            {
+                float x = f(i / (float)Rate);
+                if (i < d.Length) d[i] = i < blend ? x * Mathf.Sqrt(i / (float)blend) : x;
+                else d[i - d.Length] += x * Mathf.Sqrt(1 - (i - d.Length) / (float)blend);
+            }
+            return Finish2(d, .8f);
         }
 
         static float Decay(float t, float rate) => Mathf.Exp(-t * rate);
@@ -218,6 +261,16 @@ namespace SwampMonsters
                 }
                 case Sound.Reel: return Wave(.055f, t => k.Band(k.Noise(), 2300 * tune, .25f) * Decay(t, 130) + Mathf.Sin(t * Tau * 940 * tune) * Decay(t, 160) * .5f);
                 case Sound.Slam: return Wave(1.0f, t => Clip((Sweep(36 + 120 * Decay(t, 20)) * 1.9f * Decay(t, 5) + k.Low(k.Noise(), 260 + 1900 * Decay(t, 28)) * 2.8f * Decay(t, 7)) * 1.6f) + k.Band(k.Noise(), 900, .5f) * Decay(t, 60) * .5f);
+                // A slug of air, the click of the catch and wire running off the drum.
+                case Sound.Cast: return Wave(.34f, t => k.High(k.Noise(), 900) * Decay(t, 30) * .9f + Sweep(240 + 900 * Decay(t, 45)) * Decay(t, 34) * .8f + k.Band(k.Noise(), 2100 + 2600 * t, .3f) * Mathf.Min(1, t * 30) * Decay(t, 9) * .45f);
+                case Sound.Gas: return Wave(.62f, t => k.Band(k.Noise(), 900 + 1700 * Decay(t, 7), .8f) * Mathf.Min(1, t * 70) * Decay(t, 5.5f) * 1.2f + Sweep(48 + 70 * Decay(t, 16)) * Decay(t, 13) * .7f);
+                case Sound.Jet: return Endless(1.7f, t => k.High(k.Noise(), 1500) * .8f + k.Band(k.Noise(), 760, .7f) * (.5f + .12f * Mathf.Sin(t * Tau * 31)));
+                case Sound.Wind: return Endless(3.1f, t => k.Low(k.Noise(), 620) * 2.2f + k.Band(k.Noise(), 1050 + 260 * Mathf.Sin(t * 5.1f), .1f) * .16f);
+                case Sound.Rustle:
+                {
+                    float slow = R(11, 17), quick = R(31, 47);
+                    return Wave(.44f, t => k.High(k.Noise(), 2100) * Mathf.Abs(Mathf.Sin(t * Tau * slow) * Mathf.Sin(t * Tau * quick)) * Mathf.Min(1, t * 40) * Decay(t, 5.5f));
+                }
                 case Sound.Bell: return Wave(2.4f, t => (Mathf.Sin(t * Tau * 196 + 2.4f * Decay(t, 2.5f) * Mathf.Sin(t * Tau * 274)) * Decay(t, 1.7f) + Mathf.Sin(t * Tau * 588) * Decay(t, 3.4f) * .3f));
                 case Sound.Tick: return Wave(.06f, t => Mathf.Sin(t * Tau * 1240 * tune) * Decay(t, 95) + k.Noise() * Decay(t, 400) * .3f);
                 default:

@@ -10,15 +10,17 @@ namespace SwampMonsters
     public sealed class Controls
     {
         public Vector2 Move, Look;
-        public bool Sprint, Jump, Dash, Kick, Release, Pause;
-        public bool Fire, FireHeld, FireUp, Reel;
+        public bool Sprint, Jump, Dash, Kick, Pause;
+        public bool Fire, FireHeld, FireUp;
+        /// <summary>The wire: its button going down, and being held. Tie throws the other end.</summary>
+        public bool Cast, CastHeld, Tie;
         /// <summary>Weapon asked for directly, or -1.</summary>
         public int Pick = -1;
         public int Cycle;
         public bool Scripted;
 
         readonly InputActionMap map = new("Swamp");
-        readonly InputAction move, look, stick, sprint, jump, dash, kick, release, pause, fire, reel, one, two, three, wheel, next;
+        readonly InputAction move, look, stick, sprint, jump, dash, kick, pause, fire, cast, tie, one, two, wheel, next;
 
         public Controls()
         {
@@ -29,16 +31,16 @@ namespace SwampMonsters
             look = map.AddAction("Look", InputActionType.PassThrough, "<Mouse>/delta");
             stick = map.AddAction("LookStick", InputActionType.Value, "<Gamepad>/rightStick", processors: "stickDeadzone(min=0.12)");
             sprint = Button("Sprint", "<Keyboard>/leftShift", "<Gamepad>/leftStickPress");
+            sprint.AddBinding("<Gamepad>/leftShoulder");
             jump = Button("Jump", "<Keyboard>/space", "<Gamepad>/buttonSouth");
             dash = Button("Dash", "<Keyboard>/leftCtrl", "<Gamepad>/buttonEast");
             kick = Button("Kick", "<Keyboard>/f", "<Gamepad>/rightStickPress");
-            release = Button("Release", "<Keyboard>/e", "<Gamepad>/buttonWest");
             pause = Button("Pause", "<Keyboard>/escape", "<Gamepad>/start");
             fire = Button("Fire", "<Mouse>/leftButton", "<Gamepad>/rightTrigger");
-            reel = Button("Reel", "<Mouse>/rightButton", "<Gamepad>/leftTrigger");
+            cast = Button("Wire", "<Mouse>/rightButton", "<Gamepad>/leftTrigger");
+            tie = Button("Tie", "<Keyboard>/e", "<Gamepad>/buttonWest");
             one = Button("One", "<Keyboard>/1", "<Gamepad>/dpad/left");
             two = Button("Two", "<Keyboard>/2", "<Gamepad>/dpad/up");
-            three = Button("Three", "<Keyboard>/3", "<Gamepad>/dpad/right");
             next = Button("Next", "<Keyboard>/q", "<Gamepad>/rightShoulder");
             wheel = map.AddAction("Wheel", InputActionType.PassThrough, "<Mouse>/scroll/y");
         }
@@ -61,15 +63,16 @@ namespace SwampMonsters
             Look = look.ReadValue<Vector2>() * sensitivity + stick.ReadValue<Vector2>() * (190f * Real.Delta);
             Sprint = sprint.IsPressed();
             FireHeld = fire.IsPressed();
-            Reel = reel.IsPressed();
+            CastHeld = cast.IsPressed();
             Jump |= jump.WasPressedThisFrame();
             Dash |= dash.WasPressedThisFrame();
             Kick = kick.WasPressedThisFrame();
-            Release = release.WasPressedThisFrame();
+            Cast = cast.WasPressedThisFrame();
+            Tie = tie.WasPressedThisFrame();
             Pause = pause.WasPressedThisFrame();
             Fire = fire.WasPressedThisFrame();
             FireUp = fire.WasReleasedThisFrame();
-            Pick = one.WasPressedThisFrame() ? 0 : two.WasPressedThisFrame() ? 1 : three.WasPressedThisFrame() ? 2 : -1;
+            Pick = one.WasPressedThisFrame() ? 0 : two.WasPressedThisFrame() ? 1 : -1;
             float w = wheel.ReadValue<float>();
             Cycle = next.WasPressedThisFrame() || w < -.1f ? 1 : w > .1f ? -1 : 0;
         }
@@ -77,7 +80,7 @@ namespace SwampMonsters
         /// <summary>Presses last one frame, whoever made them.</summary>
         public void EndFrame()
         {
-            Fire = FireUp = Kick = Release = Pause = false;
+            Fire = FireUp = Kick = Cast = Tie = Pause = false;
             Pick = -1; Cycle = 0;
         }
 
@@ -85,7 +88,7 @@ namespace SwampMonsters
         public void Clear()
         {
             Move = Look = default;
-            Sprint = Jump = Dash = Kick = Release = Pause = Fire = FireHeld = FireUp = Reel = false;
+            Sprint = Jump = Dash = Kick = Pause = Fire = FireHeld = FireUp = Cast = CastHeld = Tie = false;
             Pick = -1; Cycle = 0;
         }
     }

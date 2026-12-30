@@ -27,7 +27,7 @@ namespace SwampMonsters
         protected float LegPower = 220f;
         /// <summary>Fewer working legs than this and it cannot stand.</summary>
         protected int LegsNeeded = 3;
-        /// <summary>Small things skitter over water; big ones wade.</summary>
+        /// <summary>Small things skitter over water and run about on platforms; big ones wade.</summary>
         protected bool Skitters;
         /// <summary>How wide a berth it gives trees.</summary>
         protected float Girth = 1f;
@@ -50,6 +50,8 @@ namespace SwampMonsters
         protected override float MaxStrength => CanStand ? 1f : .4f;
 
         bool wasLimp;
+        /// <summary>Standing on a platform rather than on the land.</summary>
+        protected bool aloft;
         float onBack;
 
         protected Leg AddLeg(Chunk body, Vector3 socket, Vector3 rest, Mold upper, Mold lower, float l1, float l2, Substance made, float health, int gang)
@@ -72,8 +74,7 @@ namespace SwampMonsters
 
         protected float Floor(Vector3 p)
         {
-            float g = Terra.At(p);
-            return Skitters ? Mathf.Max(g, Terra.WaterLevel - .08f) : g;
+            return Skitters ? Mathf.Max(Terra.Floor(p), Terra.WaterLevel - .08f) : Terra.At(p);
         }
 
         protected override void FixedUpdate()
@@ -100,8 +101,26 @@ namespace SwampMonsters
             onBack = trying && t.up.y < .2f ? onBack + dt : 0;
             if (onBack > GetUpTime * 2f) { RollOver(t); trying = false; }
 
+            // What runs on the water has nothing to push on at the bottom of it, but it floats.
+            float under = Terra.WaterLevel - StandHeight - t.position.y;
+            if (Skitters && !limp && under > 0) body.AddForce(Vector3.up * (TotalMass * Mathf.Clamp((3f - body.linearVelocity.y) * 12f, 0, 16f) - TotalMass * Physics.gravity.y));
+
             var velocity = body.linearVelocity.Flat();
-            if (trying && !Gallop) Drive = Terra.Steer(t.position, Drive, Girth);
+            aloft = Skitters && Terra.Floor(t.position) > Terra.At(t.position) + 1f;
+            if (trying && aloft)
+            {
+                // Up on a platform there is nothing to go round, but there is an edge.
+                if (Terra.Floor(t.position + Drive.normalized * .8f) < Terra.Floor(t.position) - 1f && !(Target is { } low && low.Position.y < t.position.y - 1f)) Drive = Vector3.zero;
+            }
+            else if (trying && !Gallop)
+            {
+                var straight = Drive;
+                Drive = Terra.Steer(t.position, Drive, Girth);
+                // On a long way round it looks where it is going.
+                if (Target is { } prey && Maths.FlatDistance(prey.Position, t.position) > 7f && Vector3.Angle(straight, Drive) > 40f) Facing = Drive.normalized;
+            }
+            // On its feet, only its body minds the trees: the legs would catch on every stump. Thrown or dragged, all of it does.
+            Squeeze(trying && !Gallop && Time.time - WiredAt > .5f ? Pass.Limbs : Pass.Nothing, Drive);
             Step(dt, velocity, trying);
 
             // How many legs are really holding weight: foot near where it was planted, and near the ground.
@@ -153,7 +172,10 @@ namespace SwampMonsters
 
         void Balancing(Rigidbody body, Transform t, Vector3 lean, Vector3 push, float share)
         {
-            var want = (Vector3.up + lean * .3f + push * .012f + (Terra.Normal(t.position) - Vector3.up) * .5f).normalized;
+            // It lifts its front to a bank before it gets there, or it would only push its nose into it.
+            var next = t.position + Vector3.ClampMagnitude(Drive, 1f) * (Girth * .8f);
+            var slope = aloft ? Vector3.zero : Terra.Normal(t.position) + Terra.Normal(next) - Vector3.up * 2f;
+            var want = (Vector3.up + lean * .3f + push * .012f + slope * .4f).normalized;
             var tilt = Vector3.Cross(t.up, want);
             float angle = Mathf.Asin(Mathf.Clamp(tilt.magnitude, 0, 1));
             if (Vector3.Dot(t.up, want) < 0) angle = Mathf.PI - angle;

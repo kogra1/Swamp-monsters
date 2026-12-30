@@ -30,6 +30,7 @@ namespace SwampMonsters
             new() { Name = "SPARE SPOOLS", Line = "TWO MORE WIRES TIED AT ONCE", Branch = Branch.Wire, Most = 1, Take = _ => Perks.Now.Ties += 2 },
             new() { Name = "SWAMP HEART", Line = "30 MORE HEALTH, AND ALL OF IT BACK", Branch = Branch.Body, Take = p => { p.MaxHealth += 30; p.Heal(999); } },
             new() { Name = "QUICK MUD", Line = "RUN FASTER, DASH TWICE AS OFTEN", Branch = Branch.Body, Most = 1, Take = _ => { Perks.Now.Speed *= 1.14f; Perks.Now.DashRest *= .5f; } },
+            new() { Name = "BIG TANK", Line = "GAS LASTS 50% LONGER", Branch = Branch.Body, Take = _ => Perks.Now.GasTank *= 1.5f },
             new() { Name = "THICK HIDE", Line = "TAKE A QUARTER LESS DAMAGE", Branch = Branch.Body, Take = _ => Perks.Now.DamageTaken *= .75f },
             new() { Name = "LEECH", Line = "EVERY CUT HEALS YOU A LITTLE", Branch = Branch.Body, Take = _ => Perks.Now.Leech += 2.5f },
             new() { Name = "VOLATILE", Line = "MONSTERS KILLED BY A FALL EXPLODE", Branch = Branch.Hammer, Most = 1, Take = _ => Perks.Now.Volatile = true },

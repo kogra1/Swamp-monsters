@@ -109,9 +109,9 @@ namespace SwampMonsters.Tests
         static WireObstacle Post(float x, float z, float r = .1f, int body = 7) => new()
         { A0 = new(x, -5, z), B0 = new(x, 5, z), A1 = new(x, -5, z), B1 = new(x, 5, z), Radius = r, Body = body, Key = body };
 
-        // Thrown at the speed the game throws it, from the hand and, to tie two things together, from the far end.
+        // The other end, to tie two things together, thrown at the speed the game throws it.
         [Test]
-        public void A_thrown_end_takes_the_wire_with_it_without_folding_it_up([Values(true, false)] bool hook)
+        public void A_thrown_end_takes_the_wire_with_it_without_folding_it_up()
         {
             var w = new WireSolver();
             Vector3 still = new(0, 1.3f, 0), thrown = still;
@@ -122,7 +122,7 @@ namespace SwampMonsters.Tests
                 thrown += new Vector3(.05f, .01f, .86f);
                 straight = (thrown - still).magnitude;
                 w.RestLength = Mathf.Max(w.RestLength, straight * 1.01f + .05f, w.PathLength);
-                w.Step(Dt, hook ? thrown : still, hook ? still : thrown, System.Array.Empty<WireObstacle>(), 0, NoGround, hook ? 1 : -1);
+                w.Step(Dt, still, thrown, System.Array.Empty<WireObstacle>(), 0, NoGround, true);
             }
             for (int k = 0; k + 1 < w.Count; k++) longest = Mathf.Max(longest, (w.Points[k] - w.Points[k + 1]).magnitude);
             Assert.Less(w.PathLength, straight * 1.04f + .1f); Assert.Less(longest, .45f);

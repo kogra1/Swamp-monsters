@@ -59,12 +59,16 @@ namespace SwampMonsters
             var v = body.linearVelocity;
             float height = Hover + Mathf.Sin(Time.time * 1.4f + seed) * .35f;
             var want = Vector3.zero;
+            float level = Terra.At(Core.Centre) + height;
             if (prey != null)
             {
                 var to = prey.Position - Core.Centre;
                 float dist = to.magnitude;
                 want = to.Flat().normalized * Drift + Vector3.Cross(Vector3.up, to.Flat().normalized) * (Mathf.Sin(Time.time * .7f + seed) * 1.6f);
-                if (dist < 5f) height = 1.5f;
+                if (dist < 5f) level -= height - 1.5f;
+                level = Mathf.Max(level, prey.Position.y + (dist < 5f ? .2f : .8f));      // up a tree is no place to hide from it
+                // With a platform over its head it has to go out from under it first.
+                if (level > Core.Centre.y + .5f && Physics.SphereCast(Core.Centre, .5f, Vector3.up, out _, 1.3f, Layers.Scenery, QueryTriggerInteraction.Ignore)) want = -to.Flat().normalized * Drift;
                 if (swelling < 0 && dist < 2.7f && InControl) { swelling = 0; Sfx.Play(Sound.Hiss, Position, 1f, 1.5f); }
                 var look = Quaternion.LookRotation(to.Flat() + Vector3.up * (to.y * .5f)) * Quaternion.Inverse(Core.transform.rotation);
                 look.ToAngleAxis(out float a, out var axis);
@@ -74,7 +78,7 @@ namespace SwampMonsters
             // It floats even when stunned; it just stops steering.
             // Batted, it is a cannonball: weightless, and it holds its line until it meets something.
             float hold = Flying(1.3f) ? 0f : Mathf.Lerp(.25f, 1f, Strength);
-            float lift = -Physics.gravity.y + ((Terra.At(Core.Centre) + height - Core.Centre.y) * 7f - v.y * 3f) * hold;
+            float lift = -Physics.gravity.y + (Mathf.Clamp(level - Core.Centre.y, -1.2f, 1.2f) * 7f - v.y * 3f) * hold;
             body.AddForce(Vector3.up * (Mathf.Clamp(lift, 0, 34f) * TotalMass));
             body.AddForce(Vector3.ClampMagnitude(want - v.Flat(), 5f) * (2.2f * Strength * TotalMass));
 

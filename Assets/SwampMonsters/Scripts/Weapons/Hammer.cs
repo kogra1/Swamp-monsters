@@ -23,7 +23,7 @@ namespace SwampMonsters
         static readonly Pose Raised = Motion.Grip(new Vector3(.24f, .02f, .5f), new Vector3(-.06f, .9f, -.3f), new Vector3(0, .3f, .95f));
         static readonly Pose Down = Motion.Grip(new Vector3(.12f, -.36f, .74f), new Vector3(-.05f, -.12f, .98f), new Vector3(0, -.98f, -.12f));
 
-        float held, queued = -9, fallingSince;
+        float held, queued = -9, fallingSince, top;
         bool down, plunging;
 
         /// <summary>0 to 1.</summary>
@@ -138,6 +138,8 @@ namespace SwampMonsters
             {
                 plunging = true;
                 fallingSince = Time.time;
+                top = Me.Position.y;
+                if (Arms.Line is { } line && (line.Grapple || line.Hauling)) Arms.Drum.LetGo();      // it would only hold you back
                 Me.Body.AddForce(Vector3.down * (14f + Mathf.Max(0, Me.Velocity.y)) + Me.Aim.Flat() * 3f, ForceMode.VelocityChange);
                 return;
             }
@@ -147,9 +149,13 @@ namespace SwampMonsters
 
         void Plunge()
         {
-            if (!Me.Grounded && Time.time - fallingSince < 1.4f) return;
+            if (Arms.Line is { Hauling: true }) { plunging = false; return; }                         // off again before it landed
+            top = Mathf.Max(top, Me.Position.y);
+            bool caught = Time.time - fallingSince > .5f && Me.Velocity.y > -1f;                      // on a branch, say
+            if (!Me.Grounded && !caught && Time.time - fallingSince < 8f) return;
             plunging = false;
-            Motion.Start().To(Down, .05f, Ease.In, () => Quake(Mathf.Max(.5f, power), 1.4f)).To(Down, .16f).To(Rest, .34f);
+            float fallen = top - Me.Position.y, bonus = Mathf.Lerp(1.4f, 2.7f, Mathf.InverseLerp(2f, 28f, fallen));
+            Motion.Start().To(Down, .05f, Ease.In, () => Quake(Mathf.Max(.5f, power), bonus)).To(Down, .16f).To(Rest, .34f);
         }
 
         /// <summary>Where the blow lands: on whatever is in reach, or the ground in front.</summary>
@@ -183,13 +189,16 @@ namespace SwampMonsters
                 Fx.Star(at, 1.3f);
             }
             float radius = Mathf.Lerp(3.2f, 5.4f, k) * Perks.Now.SlamRadius * Mathf.Sqrt(bonus);
-            var ground = new Vector3(at.x, Mathf.Min(at.y, Terra.At(at) + .4f), at.z);
-            Shock(ground, radius, k, bonus);
+            // Whatever was hit, the blow goes through it into what it stands on: the land, a platform, a roof.
+            float floor = Physics.Raycast(at + Vector3.up * .5f, Vector3.down, out var under, 60f, Layers.WorldMask, QueryTriggerInteraction.Ignore) ? under.point.y : Terra.At(at);
+            var ground = new Vector3(at.x, Mathf.Min(at.y, floor + .4f), at.z);
+            if (Shock(ground, radius, k, bonus) > 0 && bonus > 1.8f) Tricks.Call("METEOR", 40);
             if (Perks.Now.Aftershock) Arms.Later(.32f, () => Shock(ground, radius * 1.35f, k * .6f, bonus * .7f));
             Feel.Stop(.05f + k * .05f); Feel.Shake(.45f + k * .4f); Feel.Punch(3f + k * 4f);
         }
 
-        static void Shock(Vector3 at, float radius, float k, float bonus)
+        /// <returns>How many monsters felt it.</returns>
+        static int Shock(Vector3 at, float radius, float k, float bonus)
         {
             Fx.Shockwave(at, radius, k);
             Sfx.Play(Sound.Slam, at, .8f + k * .2f, 1.15f - k * .35f);
@@ -200,6 +209,7 @@ namespace SwampMonsters
             foreach (var c in chunks)
             {
                 if (!c || c.Health <= 0) continue;
+                if (c.Shell.bounds.max.y < at.y - .7f && at.y > Terra.At(at) + 1.5f) continue;       // under the platform
                 var away = (c.Centre - at).Flat();
                 float near = 1f - Mathf.Clamp01(away.magnitude / radius);
                 var owner = c.Owner;
@@ -217,6 +227,7 @@ namespace SwampMonsters
                 owner.Drain(QuakeDamage * lift * (.4f + near * .6f), Source.Hammer);
                 if (owner && owner.Core) owner.Core.Flash(.7f);
             }
+            return done.Count;
         }
     }
 }

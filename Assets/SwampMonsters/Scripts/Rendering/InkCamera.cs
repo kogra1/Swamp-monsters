@@ -9,11 +9,14 @@ namespace SwampMonsters
     [RequireComponent(typeof(Camera))]
     public sealed class InkCamera : MonoBehaviour
     {
-        static readonly int InkId = Shader.PropertyToID("_SwampInk"), InkColorId = Shader.PropertyToID("_SwampInkColor"), HurtColorId = Shader.PropertyToID("_SwampHurtColor");
+        static readonly int InkId = Shader.PropertyToID("_SwampInk"), RushId = Shader.PropertyToID("_SwampRush"), InkColorId = Shader.PropertyToID("_SwampInkColor"), HurtColorId = Shader.PropertyToID("_SwampHurtColor");
 
         [Range(0, 3)] public float LineWidth = 1.15f;
         [Range(0, 1)] public float Strength = .9f;
         [HideInInspector] public float Hurt, Focus;
+        /// <summary>How fast things are going, from 0 to 1, and which way as this camera sees it. Drawn as strokes round the edge.</summary>
+        [HideInInspector] public float Rush;
+        [HideInInspector] public Vector3 Way;
 
         Camera view;
         Pass pass;
@@ -41,6 +44,10 @@ namespace SwampMonsters
         {
             if (cam != view) return;
             Shader.SetGlobalVector(InkId, new Vector4(Mathf.Max(1f, LineWidth * cam.pixelHeight / 1000f), Strength, Hurt, Focus));
+            // The strokes run from the point it is heading for, or the one it is leaving behind. Going sideways that is far off to one side.
+            float ahead = Mathf.Max(Mathf.Abs(Way.z), Way.magnitude * .01f + 1e-5f) * (Way.z < 0 ? -1 : 1) * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad);
+            var from = Vector2.ClampMagnitude(new Vector2(Way.x, Way.y) / ahead, 6f);
+            Shader.SetGlobalVector(RushId, new Vector4(from.x, from.y, Rush, 84f * Mathf.Max(1f, from.magnitude)));
             Shader.SetGlobalVector(InkColorId, new Color(.02f, .006f, .035f));
             Shader.SetGlobalVector(HurtColorId, Paint.Lin(0xC4163A));
             cam.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);

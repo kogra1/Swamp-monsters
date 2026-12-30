@@ -3,6 +3,23 @@ using UnityEngine;
 
 namespace SwampMonsters
 {
+    /// <summary>Each lesson is on the screen for so long in all, however often it comes and goes.</summary>
+    public sealed class Tips
+    {
+        const float Long = 14f;
+        readonly Dictionary<string[], float> shown = new();
+
+        /// <returns>How clearly to show it, from 0 to 1.</returns>
+        public float Show(string[] lesson, float dt)
+        {
+            shown.TryGetValue(lesson, out float t);
+            shown[lesson] = t += dt;
+            return Mathf.Clamp01((Long - t) * 2f);
+        }
+
+        public void Clear() => shown.Clear();
+    }
+
     /// <summary>Everything drawn on top of the game: health, weapons, crosshair, wave, score, shout-outs and menus.</summary>
     public sealed class Hud
     {
@@ -13,8 +30,10 @@ namespace SwampMonsters
         readonly Game game;
         readonly List<Shout> shouts = new();
         string title = "", under = "";
-        float bannerAt = -99, bannerFor = 3f, lost, helpAt = -99;
-        string[] helped;
+        float bannerAt = -99, bannerFor = 3f, lost, grab;
+        Vector2 aside, slip;
+        Collider seized;
+        readonly Tips tips = new();
 
         public Hud(Game g) => game = g;
 
@@ -26,7 +45,7 @@ namespace SwampMonsters
             if (shouts.Count > 4) shouts.RemoveAt(4);
         }
 
-        public void Clear() { shouts.Clear(); bannerAt = helpAt = -99; helped = null; }
+        public void Clear() { shouts.Clear(); bannerAt = -99; tips.Clear(); }
 
         public void Draw(Pen p)
         {
@@ -78,21 +97,39 @@ namespace SwampMonsters
         {
             var arms = me.Arsenal;
             if (arms.Rack == null) return;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 2; i++)
             {
                 bool on = arms.Index == i;
-                var at = new Vector2(p.Size.x - 372 + i * 112, on ? 56 : 46);
+                var at = new Vector2(p.Size.x - 396 + i * 112, on ? 56 : 46);
                 p.Bar(at - new Vector2(6, 6), 100, 100, Ink, 14);
                 p.Bar(at, 88, 88, on ? Mustard : new Color32(74, 58, 92, 235), 12);
                 Icon(p, i, at + new Vector2(50, 46), on ? Ink : Cream);
                 p.Text((i + 1).ToString(), at + new Vector2(10, 9), 17, on ? Ink : Faint, 0, .2f);
             }
-            var line = arms.Line;
-            if (line) p.Poster($"{Mathf.RoundToInt(line.PaidOut)} OF {Wire.MaxLength:0}", new Vector2(p.Size.x - 104, 156), 19, line.Tension > 1200 ? Red : Cream, Ink, .5f);
+            LeftHand(p, me);
             // The dash comes back quickly, so it only needs a sliver.
             p.Bar(new Vector2(112, 36), 160, 7, Shade, 2);
             p.Bar(new Vector2(112, 36), 160 * me.DashReady, 7, me.DashReady >= 1 ? Teal : Faint, 2);
         }
+
+        // The drum, and round it what is left in the bottles.
+        static void LeftHand(Pen p, Player me)
+        {
+            var line = me.Arsenal.Line;
+            var gas = me.Gas;
+            var c = new Vector2(p.Size.x - 104, 110);
+            Color32 back = new(74, 58, 92, 255);
+            p.Disc(c, 67, Ink, 30);
+            p.Disc(c, 61, gas.Dry && Mathf.Repeat(Real.Time * 7f, 1f) < .5f ? Red : back, 30);
+            p.Arc(c, 47, 61, 0, gas.Left, GasColor(gas));
+            p.Disc(c, 48, Ink, 26);
+            p.Disc(c, 43, line ? Mustard : back, 26);
+            Icon(p, 2, c, line ? Ink : Cream);
+            p.Poster("GAS", c + new Vector2(0, -96), 17, GasColor(gas), Ink, .5f);
+            if (line) p.Poster($"{Mathf.RoundToInt(line.PaidOut)} OF {Wire.MaxLength:0}", c + new Vector2(0, 80), 19, line.Tension > 1200 ? Red : Cream, Ink, .5f);
+        }
+
+        static Color32 GasColor(Gas gas) => gas.Left < .25f ? Red : gas.Burning ? Cream : Teal;
 
         public static void Icon(Pen p, int kind, Vector2 c, Color32 col)
         {
@@ -140,6 +177,13 @@ namespace SwampMonsters
                 p.Arc(c, 29, 38, 0, k, k >= 1 ? Red : Mustard);
                 if (k >= 1) p.Arc(c, 43, 47 + Mathf.PingPong(Real.Time * 20, 4), 0, 1, Red);
             }
+            Claws(p, me, c);
+            float left = me.Gas.Left;
+            if (left < .995f || me.Hauled)
+            {
+                p.Arc(c, 44, 53, .39f, .61f, Shade);
+                p.Arc(c, 45, 52, .5f - .11f * left, .5f + .11f * left, GasColor(me.Gas));
+            }
             if (arms.Line)
             {
                 float t = Mathf.Clamp01(arms.Line.Tension / 2300f);
@@ -159,6 +203,35 @@ namespace SwampMonsters
                 var col = Red; col.a = (byte)(255 * (1 - hurt / .9f));
                 p.Arc(c, 150, 172, turn - .06f, turn + .06f, col);
             }
+        }
+
+        // They close on what the hook would catch if the button were pressed now.
+        void Claws(Pen p, Player me, Vector2 c)
+        {
+            var drum = me.Arsenal.Drum;
+            var goal = c;
+            bool on = drum.Ready && (!drum.Beside || Project(p, me, drum.Goal, out goal));
+            if (!on) goal = c;
+            var it = on && drum.Beside ? drum.Target : null;
+            // They stay on their goal however the view turns, and glide only from one goal to the next.
+            if (it != seized) slip += aside - (goal - c);
+            seized = it;
+            aside = goal - c;
+            slip *= 1 - Maths.Damp(22f, Real.Delta);
+            grab = Mathf.Lerp(grab, on ? 1 : 0, Maths.Damp(18f, Real.Delta));
+            if (grab < .05f) { slip = Vector2.zero; return; }
+            var claws = goal + slip;
+            p.Fade = grab;
+            var col = drum.Quarry ? Mustard : Teal;
+            float r = Mathf.Lerp(46, 21, grab);
+            for (int i = 0; i < 3; i++)
+            {
+                float a = i * Mathf.PI * 2 / 3;
+                Vector2 way = new(Mathf.Sin(a), Mathf.Cos(a)), side = new(way.y, -way.x);
+                p.Tri(claws + way * (r - 6), claws + way * (r + 17) + side * 11, claws + way * (r + 17) - side * 11, Ink);
+                p.Tri(claws + way * r, claws + way * (r + 13) + side * 7, claws + way * (r + 13) - side * 7, col);
+            }
+            p.Fade = 1;
         }
 
         void WaveInfo(Pen p)
@@ -227,17 +300,20 @@ namespace SwampMonsters
 
         static readonly string[][] Lessons =
         {
-            new[] { "CLICK", "SWEEP", "HOLD", "SLAM", "F", "KICK", "CTRL", "DASH" },
-            new[] { "CLICK", "SLASH", "HOLD", "AIM A CUT IN SLOW TIME", "WHEEL", "TURN THE BLADE" },
-            new[] { "CLICK", "THROW", "CLICK AGAIN", "TIE TO SOMETHING ELSE", "RIGHT", "REEL IN", "E", "LET GO" },
-            new[] { "RUN", "ROUND ITS LEGS", "THEN RIGHT", "REEL IN", "E", "LET GO" },
-            new[] { "RIGHT", "PULL YOURSELF THERE", "E", "LET GO" },
+            new[] { "CLICK", "SWEEP", "HOLD", "SLAM", "HOLD RIGHT", "WIRE", "F", "KICK" },
+            new[] { "CLICK", "SLASH", "HOLD", "AIM A CUT", "WHEEL", "TURN THE BLADE", "HOLD RIGHT", "WIRE" },
+            new[] { "HOLD RIGHT", "REEL IN", "E", "TIE THE OTHER END" },
+            new[] { "RUN", "ROUND ITS LEGS", "HOLD RIGHT", "REEL IN", "E", "TIE THE OTHER END" },
+            new[] { "SHIFT", "BURN GAS", "LET GO", "FLY ON", "SPACE", "JUMP OFF" },
         };
+
+        /// <summary>Everything written here that is not made up along the way.</summary>
+        public static IEnumerable<string> Says { get { foreach (var l in Lessons) foreach (var s in l) yield return s; foreach (var s in Keys) yield return s; foreach (var s in Does) yield return s; } }
 
         /// <summary>What can be done with what is in the player's hands, in pairs: the button, then what it does.</summary>
         public static string[] Lesson(Arsenal arms)
         {
-            var line = arms.Index == 2 ? arms.Line : null;
+            var line = arms.Line;
             if (!line || !line.Latched) return Lessons[arms.Index];
             return Lessons[line.Grapple ? 4 : line.Caught is Legged and not Tick ? 3 : 2];
         }
@@ -246,10 +322,8 @@ namespace SwampMonsters
         {
             if (game.WaveNumber > 3 || me.Arsenal.Rack == null) return;
             var l = Lesson(me.Arsenal);
-            if (l != helped) { helped = l; helpAt = Real.Time; }
-            float age = Real.Time - helpAt;
-            if (age > 14f) return;
-            p.Fade = Mathf.Clamp01((14f - age) * 2f);
+            p.Fade = tips.Show(l, Real.Delta);
+            if (p.Fade <= 0) { p.Fade = 1; return; }
             float w = 0;
             for (int i = 0; i < l.Length; i++) w += Letters.Measure(l[i], 20) + (i % 2 == 0 ? 36 : 44);
             float x = (p.Size.x - w) * .5f;
@@ -275,18 +349,23 @@ namespace SwampMonsters
             if (game.Now != Game.Phase.Fight || game.Remaining > 3) return;
             foreach (var c in Creature.All)
             {
-                if (!c.Core) continue;
-                bool ahead = Project(p, me, c.Position + Vector3.up * 1.2f, out var at);
-                Vector2 mid = p.Size * .5f, off = at - mid;
-                if (!ahead) off = -off;
-                bool inside = ahead && Mathf.Abs(off.x) < mid.x - 60 && Mathf.Abs(off.y) < mid.y - 60;
-                if (inside && (c.Position - me.Position).magnitude < 13f) continue;
-                Vector2 way = Vector2.down;
-                if (!inside) { off = off.normalized * Mathf.Min((mid.x - 80) / Mathf.Max(.01f, Mathf.Abs(off.normalized.x)), (mid.y - 200) / Mathf.Max(.01f, Mathf.Abs(off.normalized.y))); at = mid + off; way = off.normalized; }
-                var side = new Vector2(-way.y, way.x);
-                p.Tri(at + way * 25, at - way * 13 + side * 23, at - way * 13 - side * 23, Ink);
-                p.Tri(at + way * 16, at - way * 8 + side * 14, at - way * 8 - side * 14, Red);
+                if (c.Core) Pointer(p, me, c.Position + Vector3.up * 1.2f, Red);
             }
+        }
+
+        /// <summary>An arrow over something, or at the edge of the screen on the side it is on. Not when it is in plain view close by.</summary>
+        static void Pointer(Pen p, Player me, Vector3 to, Color32 col)
+        {
+            bool ahead = Project(p, me, to, out var at);
+            Vector2 mid = p.Size * .5f, off = at - mid;
+            if (!ahead) off = -off;
+            bool inside = ahead && Mathf.Abs(off.x) < mid.x - 60 && Mathf.Abs(off.y) < mid.y - 60;
+            if (inside && (to - me.Position).magnitude < 13f) return;
+            Vector2 way = Vector2.down;
+            if (!inside) { off = off.normalized * Mathf.Min((mid.x - 80) / Mathf.Max(.01f, Mathf.Abs(off.normalized.x)), (mid.y - 200) / Mathf.Max(.01f, Mathf.Abs(off.normalized.y))); at = mid + off; way = off.normalized; }
+            var side = new Vector2(-way.y, way.x);
+            p.Tri(at + way * 25, at - way * 13 + side * 23, at - way * 13 - side * 23, Ink);
+            p.Tri(at + way * 16, at - way * 8 + side * 14, at - way * 8 - side * 14, col);
         }
 
         void Idols(Pen p, Player me)
@@ -305,13 +384,16 @@ namespace SwampMonsters
                 if (d < 7f) p.Poster(i.Charm.Line, at + new Vector2(0, 16), 17, Cream, Ink, .5f);
             }
             p.Fade = 1;
-            if (game.Idols.Count > 0) p.Poster("BREAK ONE", new Vector2(p.Size.x * .5f, 214), 34, Cream, Ink, .5f, .18f, 0, 1);
+            if (game.Idols.Count == 0) return;
+            p.Poster("BREAK ONE", new Vector2(p.Size.x * .5f, 214), 34, Cream, Ink, .5f, .18f, 0, 1);
+            // They stand by the fire, and there are trees in between.
+            if (me.Position.Flat().magnitude > 15f) Pointer(p, me, Vector3.up * (Terra.Height(0, 0) + 3f), Teal);
         }
 
         // ---- screens ----
 
-        static readonly string[] Keys = { "MOUSE", "HOLD", "RIGHT MOUSE", "E", "1 2 3", "F", "SHIFT", "SPACE", "CTRL", "ESC" };
-        static readonly string[] Does = { "ATTACK", "CHARGED ATTACK", "REEL THE WIRE", "LET THE WIRE GO", "HAMMER SWORD WIRE", "KICK", "SPRINT", "JUMP", "DASH", "PAUSE" };
+        static readonly string[] Keys = { "MOUSE", "HOLD", "RIGHT MOUSE", "SHIFT", "E", "SPACE", "CTRL", "F", "1 2", "ESC" };
+        static readonly string[] Does = { "ATTACK", "CHARGED ATTACK", "WIRE, HOLD TO REEL", "RUN, IN THE AIR: GAS", "THROW THE OTHER END", "JUMP", "DASH", "KICK", "HAMMER, SWORD", "PAUSE" };
 
         static void ControlsList(Pen p, Vector2 at)
         {
@@ -336,7 +418,7 @@ namespace SwampMonsters
         {
             Logo(p, new Vector2(120, 772), .94f);
             game.Menu?.Draw(p);
-            ControlsList(p, new Vector2(p.Size.x - 330, 470));
+            ControlsList(p, new Vector2(p.Size.x - 420, 470));
             if (game.Best > 0) p.Poster($"BEST {game.Best}   WAVE {game.BestWave}", new Vector2(p.Size.x - 60, p.Size.y - 86), 28, Cream, Ink, 1);
         }
 
@@ -345,7 +427,7 @@ namespace SwampMonsters
             p.Quad(Vector2.zero, new Vector2(0, p.Size.y), p.Size, new Vector2(p.Size.x, 0), new Color32(26, 16, 36, 175));
             p.Poster("PAUSED", new Vector2(120, 780), 120, Mustard, Ink, 0, .2f, .03f, 1);
             game.Menu?.Draw(p);
-            ControlsList(p, new Vector2(p.Size.x - 330, 700));
+            ControlsList(p, new Vector2(p.Size.x - 420, 700));
         }
 
         static string Named(string by) => by switch { "BLAST" => "AN EXPLOSION", "TREMOR" => "A VERY LARGE FOOT", "SULPHUR" => "MOLTEN SULPHUR", "GRANDFATHER" => by, _ => "A " + by };

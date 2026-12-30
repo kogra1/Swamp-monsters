@@ -103,9 +103,8 @@ namespace SwampMonsters
 
         public static GameObject Hook(Transform parent) => Make(parent, "Hook", Look.Toon, Layers.Scrap, m => Grapnel(m, 1.15f, new Vector3(0, 0, -.06f), Quaternion.identity)).gameObject;
 
-        /// <summary>Right hand holding the hook, ready to throw.</summary>
-        public static Transform HeldHook(Transform rig) => Held(rig, "Held hook", m => { Grapnel(m, .95f, new Vector3(0, .14f, .02f), Quaternion.Euler(-80, 0, 0)); Fist(m, 1); });
-        public static Transform EmptyHand(Transform rig) => Held(rig, "Empty hand", m => Fist(m, 1));
+        /// <summary>The hook on the end of the drum, ready to be shot. It goes where the drum goes.</summary>
+        public static Transform Loaded(Transform rig) => Held(rig, "Loaded hook", m => Grapnel(m, .62f, new Vector3(0, .1f, .235f), Quaternion.identity));
 
         /// <summary>Left hand with the wire drum strapped to it.</summary>
         public static Transform Spool(Transform rig) => Held(rig, "Spool", m =>

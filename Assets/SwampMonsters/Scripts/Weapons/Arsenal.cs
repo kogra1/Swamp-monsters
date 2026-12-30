@@ -12,20 +12,19 @@ namespace SwampMonsters
         public Player Me { get; private set; }
         public Hammer Hammer { get; private set; }
         public Sword Sword { get; private set; }
-        public Caster Caster { get; private set; }
+        public Drum Drum { get; private set; }
         public Weapon[] Rack { get; private set; }
         public int Index { get; private set; }
         public Weapon Held => Rack[Index];
         public LineArt Guide { get; private set; }
 
-        Wire line;
         /// <summary>The wire on the drum, if one is out.</summary>
-        public Wire Line { get => line && line.Held && line.Live ? line : null; set => line = value; }
+        public Wire Line => Drum?.Line;
 
-        Transform rig, spool, boot, armRight, armLeft;
+        Transform rig, spool, hook, boot, armRight, armLeft;
         readonly Motion left = new(), foot = new();
         Vector2 sway;
-        float bob, swapping, nextKick, reelSound;
+        float bob, swapping, nextKick;
         int next = -1;
         bool bound, wantHidden;
         readonly List<(float at, Action what)> later = new();
@@ -41,9 +40,11 @@ namespace SwampMonsters
             Me = me;
             rig = new GameObject("Hands").transform;
             rig.SetParent(transform, false);
-            Rack = new Weapon[] { Hammer = new Hammer(), Sword = new Sword(), Caster = new Caster() };
+            Rack = new Weapon[] { Hammer = new Hammer(), Sword = new Sword() };
+            Drum = new Drum(this);
             foreach (var w in Rack) w.Join(this, rig);
             spool = Models.Spool(rig);
+            hook = Models.Loaded(rig);
             boot = Models.Boot(rig);
             armRight = Models.Arm(rig, "Arm right");
             armLeft = Models.Arm(rig, "Arm left");
@@ -59,6 +60,13 @@ namespace SwampMonsters
         public void Hide(bool hidden) { wantHidden = hidden; if (rig) rig.gameObject.SetActive(!hidden); }
 
         void OnDestroy() { if (Guide) Destroy(Guide.gameObject); }
+
+        /// <summary>The left hand jumps as the hook leaves it.</summary>
+        public void Recoil()
+        {
+            left.Now.position += new Vector3(.02f, .03f, -.13f);
+            left.Now.rotation *= Quaternion.Euler(-26f, 0, 0);
+        }
 
         /// <summary>World position of the drum the wire runs from.</summary>
         public Vector3 Hand() => rig ? rig.TransformPoint(left.Now.position + left.Now.rotation * new Vector3(0, .1f, .18f)) : transform.position;
@@ -83,14 +91,14 @@ namespace SwampMonsters
                 if (Time.time >= later[i].at) { var what = later[i].what; later.RemoveAt(i); what(); }
 
             var c = Me.Controls;
-            if (!Me.Active || !Me.Alive) { Held.Cancel(); if (Line) Line.Reeling = false; }
+            if (!Me.Active || !Me.Alive) { Held.Cancel(); Drum.Idle(); }
             else
             {
                 if (c.Pick >= 0) Pick(c.Pick);
                 if (next < 0) Held.Tick(c, dt);
                 if (c.Cycle != 0) Pick((next >= 0 ? next : Index) + c.Cycle);
                 if (c.Kick) Kick();
-                WorkTheWire(c, dt);
+                Drum.Tick(c, dt);
             }
             c.EndFrame();
 
@@ -105,7 +113,6 @@ namespace SwampMonsters
         void Show()
         {
             for (int i = 0; i < Rack.Length; i++) Rack[i].Model.gameObject.SetActive(i == Index);
-            Caster.Dress(Index == 2);
         }
 
         void Animate(float dt)
@@ -115,18 +122,24 @@ namespace SwampMonsters
             var rest = next >= 0 ? new Pose(new Vector3(.4f, -.95f, .5f), Quaternion.Euler(40, 0, 0)) : Held == Hammer ? Hammer.Hold() : Held == Sword ? Sword.Hold() : Held.Rest;
             Held.Motion.Step(rest, dt * (next >= 0 ? 1.6f : 1f));
             Held.Model.SetLocalPositionAndRotation(Held.Motion.Now.position, Held.Motion.Now.rotation);
-            Caster.Dress(Index == 2);
 
-            bool busy = Line || Index == 2;
-            var hand = busy ? SpoolUp : SpoolLow;
+            var hand = Line ? SpoolUp : SpoolLow;
             if (Line)
             {
-                float pull = Mathf.Clamp01(Line.Tension / 2000f);
+                float pull = Line.Strain;
                 hand.position += new Vector3(0, 0, .09f * pull) + new Vector3(Mathf.Sin(Time.time * 61f), Mathf.Cos(Time.time * 53f), 0) * (.007f * pull);
                 if (Line.Reeling) hand.rotation *= Quaternion.Euler(-10f, 0, Mathf.Sin(Time.time * 24f) * 5f);
+                // It follows the wire round, as far as an arm goes.
+                var to = Me.Eye.transform.InverseTransformDirection(Line.Bend - Me.Eye.transform.position).normalized;
+                to.z = Mathf.Max(to.z, .35f);
+                to.Normalize();
+                hand.position += new Vector3(to.x * (to.x < 0 ? .1f : .22f), to.y * .1f, 0);
+                hand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(Vector3.forward, to), .75f) * hand.rotation;
             }
             left.Step(hand, dt);
             spool.SetLocalPositionAndRotation(left.Now.position, left.Now.rotation);
+            hook.SetLocalPositionAndRotation(left.Now.position, left.Now.rotation);
+            hook.gameObject.SetActive(!Line);
 
             Reach(armRight, Held.Motion.Now, new Vector3(.5f, -.66f, -.12f));
             Reach(armLeft, left.Now, new Vector3(-.5f, -.66f, -.12f));
@@ -148,25 +161,6 @@ namespace SwampMonsters
         {
             var wrist = hand.position - hand.up * .03f;
             arm.SetLocalPositionAndRotation(wrist, Quaternion.LookRotation(shoulder - wrist));
-        }
-
-        // ---- wire ----
-
-        void WorkTheWire(Controls c, float dt)
-        {
-            if (c.Release)
-            {
-                if (Line) Line.Release();
-                else for (int i = Wire.All.Count - 1; i >= 0; i--) Wire.All[i].Release();
-            }
-            var l = Line;
-            if (!l) return;
-            bool pull = c.Reel && l.Latched && l.Tail.Hold == Wire.Hold.Hand;
-            if (pull && !l.Reeling) l.Yank();
-            l.Reeling = pull;
-            if (!pull) return;
-            reelSound -= dt;
-            if (reelSound < 0) { reelSound = .07f; Sfx.Play(Sound.Reel, Me.Position, .35f, .9f + .5f * Mathf.Clamp01(l.Tension / 2300f)); }
         }
 
         // ---- boot ----

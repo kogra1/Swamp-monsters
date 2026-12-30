@@ -155,16 +155,20 @@ namespace SwampMonsters
                 float dist = to.magnitude;
                 var dir = to / Mathf.Max(.01f, dist);
                 Facing = dir;
+                // He can peck at anybody up to the eaves of a house. Whoever is higher than that gets company instead.
+                float up = prey.Position.y - Terra.At(prey.Position);
+                bool grounded = up < 3.6f, beyond = up > StandHeight + 4.4f;
+                if (beyond) brood -= dt * 1.5f;
                 if (!InControl && act != Act.Stalk) Settle(1.5f);
                 switch (act)
                 {
                     case Act.Stalk:
                         Drive = dist > 6.5f ? dir * WalkSpeed : dist < 4f ? -dir * (WalkSpeed * .6f) : Vector3.Cross(Vector3.up, dir) * (WalkSpeed * .4f);
-                        aim = Vector3.Lerp(rest, prey.Position + Vector3.up * 2f, .15f);
+                        aim = rest + Vector3.ClampMagnitude((prey.Position + Vector3.up * 2f - rest) * .15f, 1.8f);     // any further, and his neck would drag him along
                         if (cooldown > 0 || !InControl) break;
-                        if (brood <= 0 && Creature.All.Count < 7) { act = Act.Brood; actEnds = Time.time + 1.2f; Sfx.Play(Sound.Growl, Position, 1f, .4f); }
-                        else if (dist < 9.5f && Random.value < .5f) { act = Act.Rear; actEnds = Time.time + .8f; Sfx.Play(Sound.Growl, Position, 1f, .5f); }
-                        else if (dist < 12f && Pick(prey.Position)) { act = Act.Lift; actEnds = Time.time + .75f; Sfx.Play(Sound.Growl, Position, 1f, .45f); }
+                        if (brood <= 0 && Creature.All.Count < 7 && (!beyond || dist < 16f)) { act = Act.Brood; actEnds = Time.time + 1.2f; Sfx.Play(Sound.Growl, Position, 1f, .4f); }
+                        else if (dist < 9.5f && !beyond && (!grounded || Random.value < .5f)) { act = Act.Rear; actEnds = Time.time + .8f; Sfx.Play(Sound.Growl, Position, 1f, .5f); }
+                        else if (dist < 12f && grounded && Pick(prey.Position)) { act = Act.Lift; actEnds = Time.time + .75f; Sfx.Play(Sound.Growl, Position, 1f, .45f); }
                         break;
                     case Act.Lift:
                         // One foot goes up over your head. That is your cue.
@@ -178,7 +182,7 @@ namespace SwampMonsters
                         mark.y = Floor(mark);
                         Blast.Tremor(mark, Quake, 1f);
                         Feel.ShakeAt(mark, .75f, 26f);
-                        if (Maths.FlatDistance(prey.Position, mark) < 1.5f) prey.Hurt(34f, dir * 7f + Vector3.up * 5f, Title);
+                        if (grounded && Maths.FlatDistance(prey.Position, mark) < 1.5f) prey.Hurt(34f, dir * 7f + Vector3.up * 5f, Title);
                         if (stomper != null) { stomper.Stepping = false; stomper.Foot = mark; }
                         Settle(Random.Range(1.2f, 2.4f));
                         break;
@@ -188,7 +192,7 @@ namespace SwampMonsters
                         if (Time.time > actEnds) { act = Act.Peck; actEnds = Time.time + .6f; landed = false; }
                         break;
                     case Act.Peck:
-                        aim = mark; hertz = 6f; Lift = -2.1f;
+                        aim = mark; hertz = 6f; Lift = Mathf.Clamp(mark.y - Terra.At(mark) - StandHeight + 2f, -2.1f, .5f);
                         if (!landed && head && head.Owner == this && (head.transform.TransformPoint(0, -.1f, 1.6f) - prey.Position).magnitude < 1.5f) { landed = true; prey.Hurt(24f, dir * 9f + Vector3.up * 4f, Title); }
                         if (Time.time > actEnds) { Lift = 0; Settle(Random.Range(1f, 2f)); }
                         break;
@@ -197,10 +201,13 @@ namespace SwampMonsters
                         if (Time.time < actEnds) break;
                         for (int i = 0; i < 3; i++)
                         {
-                            var k = Spawn<Tick>(t.TransformPoint(new Vector3((i - 1) * 1.2f, 1f, -2.4f)), Random.value * 360f);
-                            k.transform.position = Vector3.zero;
-                            foreach (var p in k.Parts) p.transform.position += Vector3.up * (t.position.y + 1.6f - k.Core.transform.position.y);
-                            k.Leap(-t.forward * 4f + t.right * ((i - 1) * 4f) + Vector3.up * 6f);
+                            // Off the back, or from his shoulders and the ridge of the roof if they are to go up.
+                            var from = t.TransformPoint(!beyond ? new Vector3((i - 1) * 1.2f, 1.6f, -2.4f) : i == 1 ? new Vector3(0, 4.7f, -.3f) : new Vector3((i - 1) * 2.1f, 1.7f, 1f));
+                            var k = Spawn<Tick>(from, Random.value * 360f);
+                            foreach (var p in k.Parts) p.transform.position += Vector3.up * (from.y - k.Core.transform.position.y);
+                            if (!beyond) { k.Leap(-t.forward * 4f + t.right * ((i - 1) * 4f) + Vector3.up * 6f); continue; }
+                            // Up you go, one after the other.
+                            k.Leap(Maths.Jump(k.Position, prey.Position + new Vector3(Mathf.Cos(i * 2.1f), .4f, Mathf.Sin(i * 2.1f)) * 1.3f, .6f, out float flight), flight + .1f);
                         }
                         Sfx.Play(Sound.Pop, Position, 1f, .7f);
                         brood = 16f;

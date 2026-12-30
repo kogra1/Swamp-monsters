@@ -40,6 +40,27 @@ namespace SwampMonsters.Tests
             yield return Simulate(.35f);
         }
 
+        /// <summary>Taps the wire button at something. What bites stays on the hook, unless it is scenery.</summary>
+        protected IEnumerator Throw(Vector3 at) { LookAt(at); yield return Simulate(.05f); me.Controls.Cast = true; yield return Simulate(.75f); }
+
+        /// <summary>Presses the wire button at something and keeps it down until the hook bites, and a little longer if asked.</summary>
+        protected IEnumerator Haul(Vector3 at, float seconds = 0, System.Action each = null)
+        {
+            LookAt(at);
+            yield return Simulate(.05f);
+            me.Controls.Cast = me.Controls.CastHeld = true;
+            for (int i = 0; i < 40 && !(me.Arsenal.Line && me.Arsenal.Line.Latched); i++) yield return Simulate(1f / 60f, each);
+            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked");
+            if (seconds > 0) yield return Simulate(seconds, each);
+        }
+
+        protected static GameObject Block(Vector3 at, Vector3 size)
+        {
+            var b = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            b.transform.position = at; b.transform.localScale = size;
+            return b;
+        }
+
         protected IEnumerator Hold(float seconds, System.Action each = null)
         {
             me.Controls.Fire = me.Controls.FireHeld = true;
@@ -304,6 +325,7 @@ namespace SwampMonsters.Tests
                 outlined += green.Count;
                 missed.AddRange(green.Where(c => c && c.Poly.Volume >= whole[c]).Select(c => $"{i}: {c.Role}"));
                 Object.Destroy(me.gameObject); if (s) Object.Destroy(s.gameObject); Creature.All.Clear();
+                Scraps.Clear();                          // or the next round's outlines include what is left of this one
                 yield return null;
             }
             Debug.Log($"{outlined} parts outlined, {missed.Count} of them missed: {string.Join(", ", missed)}");
@@ -428,85 +450,60 @@ namespace SwampMonsters.Tests
         [UnityTest]
         public IEnumerator There_is_never_more_wire_out_than_there_is_wire()
         {
-            yield return Arm(2, Vector3.zero);
-            me.Face(0, 10);
-            yield return Simulate(.1f);
-            yield return Tap();
-            yield return Simulate(.5f);
+            var c = Creature.Spawn<Slab>(new Vector3(0, 0, 14f));
+            yield return Arm(0, Vector3.zero);
+            yield return Throw(c.Position);
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched);
             me.Face(180, -30);
             float most = 0;
-            me.Controls.Fire = true;
-            yield return Simulate(1.5f, () => { if (me.Arsenal.Line) most = Mathf.Max(most, me.Arsenal.Line.PaidOut); });
-            Debug.Log($"most paid out {most:0.0}, afterwards {(me.Arsenal.Line ? me.Arsenal.Line.PaidOut.ToString("0.0") : "none")}");
-            Assert.Less(most, Wire.MaxLength + 1.5f);
-            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Tail.Hold == Wire.Hold.Hand, "a miss comes back to the hand");
-        }
-
-        [UnityTest]
-        public IEnumerator A_wire_left_in_the_scenery_does_not_become_a_leash()
-        {
-            yield return Arm(2, Vector3.zero);
-            me.Face(0, 25);
-            yield return Simulate(.1f);
-            yield return Tap();
-            yield return Simulate(.4f);
-            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked to the floor");
-            me.Controls.Move = Vector2.down; me.Controls.Sprint = true;
-            yield return Simulate(6f);
-            Debug.Log($"got {me.Position.z:0.0} m away, wire {(me.Arsenal.Line ? "still on" : "gone")}");
-            Assert.Less(me.Position.z, -40f); Assert.IsNull(me.Arsenal.Line);
+            me.Controls.Tie = true;
+            yield return Simulate(1.5f, () => { foreach (var w in Wire.All) most = Mathf.Max(most, w.PaidOut); });
+            Debug.Log($"most paid out {most:0.0}");
+            Assert.That(most, Is.InRange(15f, Wire.MaxLength + 2f)); Assert.IsNull(me.Arsenal.Line); Assert.IsEmpty(Wire.All, "thrown at nothing, it is thrown away");
         }
 
         // Walking pulls less steadily than sprinting. The wire goes tight and slack many times a second.
         [UnityTest]
-        public IEnumerator A_wire_left_in_the_scenery_lets_go_of_someone_walking([Values(110f, 135f, 180f, 225f)] float way)
+        public IEnumerator A_wire_in_something_lifeless_lets_go_of_someone_leaving([Values(110f, 135f, 180f, 225f)] float way, [Values(false, true)] bool sprint)
         {
-            yield return Arm(2, Vector3.zero);
-            me.Face(0, 14);
-            yield return Simulate(.1f);
-            yield return Tap();
-            yield return Simulate(.4f);
-            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked to the floor");
+            var log = Chunk.Spawn(new Mold(Hull.FromPoints(Shapes.Box(new Vector3(1.4f, 1f, 1.4f)), Paint.Plain(Color.gray)), Substance.Wood.Inside), new Vector3(0, .55f, 6f), Quaternion.identity, Substance.Wood, Role.Prop, null, 900f);
+            log.Body.mass = 900f;
+            yield return Arm(0, Vector3.zero);
+            yield return Throw(log.Centre);
+            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Hook.On == log, "hooked");
             me.Face(way, 0);
-            me.Controls.Move = Vector2.up;
+            me.Controls.Move = Vector2.up; me.Controls.Sprint = sprint;
             float held = 0;
-            yield return Simulate(11f, () => { if (me.Arsenal.Line && me.Arsenal.Line.PaidOut > Wire.MaxLength - .5f) held += 1f / 60f; });
+            yield return Simulate(sprint ? 7f : 10f, () => { if (me.Arsenal.Line && me.Arsenal.Line.PaidOut > Wire.MaxLength - .5f) held += 1f / 60f; });
             Assert.IsNull(me.Arsenal.Line); Assert.Less(held, 1.2f, "seconds at the end of the wire");
         }
-
-        IEnumerator Throw(Vector3 at) { LookAt(at); yield return Simulate(.05f); me.Controls.Fire = true; yield return Simulate(.75f); }
 
         [UnityTest]
         public IEnumerator Hooks_a_tick_and_reels_it_in()
         {
             var t = Creature.Spawn<Tick>(new Vector3(0, 0, 9f));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Throw(t.Position);
             var line = me.Arsenal.Line;
             Assert.IsNotNull(line); Assert.IsTrue(line.Latched); Assert.IsNotNull(line.Hook.On);
             // It arrives fast enough to bounce off, so what counts is how near it came.
             float before = Maths.FlatDistance(t.Position, me.Position), nearest = before;
-            me.Controls.Reel = true;
+            me.Controls.CastHeld = true;
             yield return Simulate(1.3f, () => { if (t && t.Core) nearest = Mathf.Min(nearest, Maths.FlatDistance(t.Position, me.Position)); });
             Debug.Log($"line {(me.Arsenal.Line ? "holds" : "lost")}; tick {before:0.0} -> {nearest:0.0} m");
             Assert.Less(nearest, 3f);
-            me.Controls.Reel = false; me.Controls.Release = true;
-            yield return Simulate(.7f);
-            Assert.IsNull(me.Arsenal.Line); Assert.AreEqual(0, Wire.All.Count);
+            me.Controls.CastHeld = false;
+            yield return Simulate(.3f);
+            Assert.IsTrue(me.Arsenal.Line, "stays on the hook with the button up");
         }
 
         [UnityTest]
         public IEnumerator Reeling_on_something_fixed_pulls_the_player()
         {
-            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            wall.transform.position = new Vector3(0, 4, 16); wall.transform.localScale = new Vector3(6, 9, 1);
-            yield return Arm(2, Vector3.zero);
-            yield return Throw(new Vector3(0, 6, 15.4f));
-            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched);
-            me.Controls.Reel = true;
+            Block(new Vector3(0, 4, 16), new Vector3(6, 9, 1));
+            yield return Arm(0, Vector3.zero);
             float top = 0;
-            yield return Simulate(1.6f, () => top = Mathf.Max(top, me.Position.y));
+            yield return Haul(new Vector3(0, 6, 15.4f), 1.4f, () => top = Mathf.Max(top, me.Position.y));
             Debug.Log($"player at {me.Position}, top {top:0.0}");
             Assert.Greater(me.Position.z, 9f); Assert.Greater(top, 2.5f);
         }
@@ -515,7 +512,7 @@ namespace SwampMonsters.Tests
         public IEnumerator Does_not_pull_at_all_until_you_reel()
         {
             var s = Creature.Spawn<Stilt>(new Vector3(0, 0, 6f));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             var shin = s.Parts.Where(p => p.Role == Role.Limb && p.Poly.Bounds.size.y > 2.4f).OrderBy(p => (p.Centre - me.Position).magnitude).First();
             yield return Throw(shin.transform.TransformPoint(0, -1.2f, 0));
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked");
@@ -538,13 +535,13 @@ namespace SwampMonsters.Tests
         public IEnumerator Pulls_the_moment_you_reel_with_no_loose_wire_to_wind_in_first([Values(6f, 13f, 20f)] float away)
         {
             var c = Creature.Spawn<Slab>(new Vector3(0, 0, away));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Throw(c.Position);
             var line = me.Arsenal.Line;
             Assert.IsTrue(line && line.Latched, "hooked");
             float straight = (line.Hook.World - line.Tail.World).magnitude, wire = line.PaidOut, wait = -1, t = 0;
             Assert.Less(wire, straight * 1.12f + .5f, "wire paid out");
-            me.Controls.Reel = true;
+            me.Controls.CastHeld = true;
             yield return Simulate(1f, () => { t += 1f / 60f; if (wait < 0 && line && line.Tension > 300) wait = t; });
             Debug.Log($"{wire:0.0} m of wire for {straight:0.0} m, pulls after {wait:0.00} s");
             Assert.That(wait, Is.InRange(0f, .2f));
@@ -557,11 +554,11 @@ namespace SwampMonsters.Tests
             Random.InitState(4);
             var at = new Vector3(0, 0, away);
             Creature c = kind == typeof(Stilt) ? Creature.Spawn<Stilt>(at) : Creature.Spawn<Slab>(at);
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Throw(c.Position);
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked");
             float before = Maths.FlatDistance(c.Position, me.Position), nearest = before, held = 0;
-            me.Controls.Reel = true;
+            me.Controls.CastHeld = true;
             yield return Simulate(4f, () =>
             {
                 if (me.Arsenal.Line) held += 1f / 60f;
@@ -577,7 +574,7 @@ namespace SwampMonsters.Tests
             var s = Creature.Spawn<Stilt>(new Vector3(0, 0, 6f));
             int praised = 0;
             Tricks.Called += (name, _) => { if (name == "HOGTIED") praised++; };
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             var shin = s.Parts.Where(p => p.Role == Role.Limb && p.Poly.Bounds.size.y > 2.4f).OrderBy(p => (p.Centre - me.Position).magnitude).First();
             yield return Throw(shin.transform.TransformPoint(0, -1.2f, 0));
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked");
@@ -596,7 +593,7 @@ namespace SwampMonsters.Tests
             float height = s.Core.transform.position.y, lowest = 9, most = 0;
             me.Controls.Move = Vector2.zero; me.Controls.Sprint = false;
             LookAt(s.Position);
-            me.Controls.Reel = true;
+            me.Controls.CastHeld = true;
             yield return Simulate(3.5f, () => { if (s && s.Core) lowest = Mathf.Min(lowest, s.Core.transform.position.y); if (me.Arsenal.Line) most = Mathf.Max(most, me.Arsenal.Line.Tension); });
             Assert.AreEqual(1, praised, "said once, not over and over");
             Debug.Log($"went round {went / 6.283f:0.0} times; height {height:0.00} -> lowest {lowest:0.00}; most tension {most:0}; legs {(s ? s.WorkingLegs : 0)}; line {(me.Arsenal.Line ? "holds" : "lost")}");
@@ -607,12 +604,12 @@ namespace SwampMonsters.Tests
         public IEnumerator Grandfather_tears_the_wire_off_when_he_has_had_enough()
         {
             var c = Creature.Spawn<Grandfather>(new Vector3(0, 0, 12f));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Simulate(1f);
             yield return Throw(c.Position);
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Hook.On && me.Arsenal.Line.Hook.On.Owner == c, "hooked");
             float held = 0;
-            me.Controls.Reel = true;
+            me.Controls.CastHeld = true;
             // Stands in for a loop round three of his legs.
             yield return Simulate(9f, () => { if (!me.Arsenal.Line) return; held += 1f / 60f; c.BoundAt = Time.time; c.Stagger(.35f); });
             Assert.That(held, Is.InRange(3f, 7.5f));
@@ -622,30 +619,30 @@ namespace SwampMonsters.Tests
         public IEnumerator The_tip_says_what_to_do_with_what_the_hook_is_in()
         {
             var s = Creature.Spawn<Stilt>(new Vector3(0, 0, 8f));
-            yield return Arm(2, Vector3.zero);
-            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("THROW"));
+            yield return Arm(0, Vector3.zero);
+            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("SLAM")); Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("WIRE"));
             yield return Throw(s.Position);
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched, "hooked the stilt");
-            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("ROUND ITS LEGS"));
-            me.Controls.Release = true;
+            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("ROUND ITS LEGS")); Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("REEL IN"));
+            me.Face(180, -60); me.Controls.Tie = true;
             yield return Simulate(.7f);
-            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("THROW"));
-            yield return Throw(new Vector3(0, 0, -6f));
-            Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Grapple, "hooked the ground");
-            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("PULL YOURSELF THERE"));
-            me.Controls.Pick = 0;
-            yield return Simulate(.4f);
             Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("SLAM"));
+            Block(new Vector3(0, 12, -14), Vector3.one * 3);
+            yield return Haul(new Vector3(0, 12, -13));
+            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("FLY ON"));
+            me.Controls.CastHeld = false; me.Controls.Pick = 1;
+            yield return Simulate(.4f);
+            Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("SLASH")); Assert.That(Hud.Lesson(me.Arsenal), Does.Contain("WIRE"));
         }
 
         [UnityTest]
-        public IEnumerator Second_throw_ties_two_monsters_together()
+        public IEnumerator Throwing_the_other_end_ties_two_monsters_together()
         {
             Creature a = Creature.Spawn<Tick>(new Vector3(-4, 0, 8f)), b = Creature.Spawn<Tick>(new Vector3(4, 0, 8f));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Throw(a.Position);
             Assert.IsTrue(me.Arsenal.Line && me.Arsenal.Line.Latched);
-            yield return Throw(b.Position);
+            LookAt(b.Position); yield return Simulate(.05f); me.Controls.Tie = true; yield return Simulate(.75f);
             Assert.IsNull(me.Arsenal.Line, "out of our hands"); Assert.AreEqual(1, Wire.All.Count); Assert.IsFalse(Wire.All[0].Held);
             float closest = 99;
             yield return Simulate(2f, () => { if (a && b) closest = Mathf.Min(closest, (a.Position - b.Position).magnitude); });
@@ -657,7 +654,7 @@ namespace SwampMonsters.Tests
         public IEnumerator Lets_go_when_what_it_holds_is_destroyed_and_follows_the_right_half_of_a_cut()
         {
             var t = Creature.Spawn<Tick>(new Vector3(0, 0, 6f));
-            yield return Arm(2, Vector3.zero);
+            yield return Arm(0, Vector3.zero);
             yield return Throw(t.Position);
             var on = me.Arsenal.Line.Hook.On;
             Assert.IsNotNull(on);

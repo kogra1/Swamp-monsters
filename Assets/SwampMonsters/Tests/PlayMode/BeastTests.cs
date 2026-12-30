@@ -50,6 +50,28 @@ namespace SwampMonsters.Tests
         }
 
         [UnityTest]
+        public IEnumerator Does_not_charge_at_you_through_a_tree_it_can_see([Values(false, true)] bool clear)
+        {
+            Prey.Current = prey; prey.At = new Vector3(0, .9f, 12f); Terra.Clear = (_, _, _) => clear;
+            var c = Creature.Spawn<Slab>(Vector3.zero);
+            float fastest = 0;
+            yield return Simulate(6f, () => { prey.At = c.Position + Vector3.forward * 12f; fastest = Mathf.Max(fastest, c.Core.Body.linearVelocity.Flat().magnitude); });
+            if (clear) Assert.Greater(fastest, 9f); else Assert.Less(fastest, 5f);
+        }
+
+        // It circles for a good place to charge from. With a rock between you it might go on doing that for ever.
+        [UnityTest]
+        public IEnumerator Walks_up_to_you_when_there_is_no_run_at_you([Values(false, true)] bool clear)
+        {
+            Prey.Current = prey; prey.At = new Vector3(0, .9f, 8f); Terra.Clear = (_, _, _) => clear;
+            var c = Creature.Spawn<Slab>(Vector3.zero);
+            float nearest = 9;
+            yield return Simulate(clear ? 1.2f : 5f, () => nearest = Mathf.Min(nearest, Maths.FlatDistance(c.Position, prey.At)));
+            Debug.Log($"{(clear ? "clear" : "blocked")}: got within {nearest:0.0} m, damage {prey.Taken}");
+            if (clear) Assert.Greater(nearest, 6f, "takes its time"); else { Assert.Less(nearest, 3f); Assert.Greater(prey.Taken, 5f); }
+        }
+
+        [UnityTest]
         public IEnumerator Charges_and_gores_whoever_stands_still()
         {
             Prey.Current = prey; prey.At = new Vector3(0, .9f, 12f);

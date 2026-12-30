@@ -61,7 +61,7 @@ namespace SwampMonsters
             cooldown = Random.Range(1f, 2.5f);
         }
 
-        static float Floor(Vector3 p) => Mathf.Max(Terra.At(p), Terra.WaterLevel - .25f);
+        static float Floor(Vector3 p) => Mathf.Max(Terra.Floor(p), Terra.WaterLevel - .25f);
 
         static void Face(Chunk on, bool born)
         {
@@ -96,7 +96,7 @@ namespace SwampMonsters
                     case Act.Slither:
                         // Circles in rather than coming straight.
                         want = (dir + Vector3.Cross(Vector3.up, dir) * (side * (dist > 7f ? .55f : 1.3f))).normalized;
-                        if (dist < 6.5f && cooldown <= 0 && InControl) { act = Act.Rear; actEnds = Time.time + .6f; Sfx.Play(Sound.Hiss, Position, .9f, 1f); }
+                        if (dist < 6.5f && prey.Position.y - Core.Centre.y < 3.4f && cooldown <= 0 && InControl) { act = Act.Rear; actEnds = Time.time + .6f; Sfx.Play(Sound.Hiss, Position, .9f, 1f); }
                         break;
                     case Act.Rear:
                         speed *= .15f; rear = 1f;
@@ -118,6 +118,7 @@ namespace SwampMonsters
             if (!InControl) { act = Act.Slither; cooldown = Mathf.Max(cooldown, .7f); if (Strength < .1f) { foreach (var c in links) Loosen(c); return; } }
 
             want = Terra.Steer(Core.Centre, want * speed, .6f);
+            Squeeze(Pass.Nothing, want);
             if (want.sqrMagnitude > .01f) heading = Vector3.RotateTowards(heading, want.normalized, 3.2f * dt, 0);
 
             for (int i = 0; i < links.Count; i++)
@@ -141,17 +142,19 @@ namespace SwampMonsters
                 if (i == 0 && act != Act.Lunge)
                 {
                     var target = heading * speed + Vector3.Cross(Vector3.up, heading) * (Mathf.Cos(phase) * speed * .35f);
-                    body.AddForce(Vector3.ClampMagnitude((target - v.Flat()) * 9f, 42f) * Strength, ForceMode.Acceleration);
-                    var look = Quaternion.LookRotation(rear > 0 && prey != null ? prey.Position - c.Centre : heading + Vector3.up * .12f) * Quaternion.Inverse(c.transform.rotation);
+                    float climb = Mathf.Clamp((Floor(c.Centre + heading * .8f) - Floor(c.Centre)) / .8f, 0, 1.3f);
+                    body.AddForce((Vector3.ClampMagnitude((target - v.Flat()) * 9f, 42f) - Physics.gravity * (climb * 1.4f)) * Strength, ForceMode.Acceleration);
+                    var look = Quaternion.LookRotation(rear > 0 && prey != null ? prey.Position - c.Centre : heading + Vector3.up * (.12f + climb)) * Quaternion.Inverse(c.transform.rotation);
                     look.ToAngleAxis(out float a, out var axis);
                     if (a > 180) a -= 360;
                     if (axis.Finite()) body.AddTorque(axis * (a * Mathf.Deg2Rad * 90f) - body.angularVelocity * 14f, ForceMode.Acceleration);
                 }
                 else if (act != Act.Lunge)
                 {
-                    // Slides easily along its length and hardly at all sideways.
+                    // Slides easily along its length and hardly at all sideways, and uphill is no harder than on the flat.
                     var across = Vector3.Cross(Vector3.up, f);
-                    body.AddForce(f * Mathf.Clamp((speed - Vector3.Dot(v, f)) * 4f, -12f, 14f) - across * (Vector3.Dot(v, across) * 5f), ForceMode.Acceleration);
+                    float pull = Mathf.Clamp((speed - Vector3.Dot(v, f)) * 4f, -12f, 14f) - Physics.gravity.y * Mathf.Max(0, f.y) * Strength;
+                    body.AddForce(f * pull - across * (Vector3.Dot(v, across) * 5f), ForceMode.Acceleration);
                 }
                 if (lifted)
                 {

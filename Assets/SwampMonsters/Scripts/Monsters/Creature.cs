@@ -27,6 +27,8 @@ namespace SwampMonsters
         public bool Alive { get; private set; } = true;
         public float TotalMass { get; private set; }
         public Vector3 Position => Core ? Core.Centre : transform.position;
+        /// <summary>How far any part of it is from its middle, seen from above.</summary>
+        public float Reach { get { float far = 0; foreach (var p in Parts) if (p) far = Mathf.Max(far, Maths.FlatDistance(p.Centre, Position)); return far; } }
 
         /// <summary>0 is a rag doll, 1 is in full control of its muscles.</summary>
         public float Strength { get; private set; } = 1f;
@@ -90,6 +92,27 @@ namespace SwampMonsters
 
         public virtual void Stagger(float seconds) => Stunned = Mathf.Max(Stunned, seconds);
 
+        /// <summary>What the scenery does not stop. The ground always does.</summary>
+        protected enum Pass { Nothing, Limbs, Everything }
+        Pass passing;
+        Vector3 heldAt;
+        float heldSince, squeezeUntil;
+
+        /// <summary>
+        /// Says how much of it goes through trees and rocks from now on. Something that has been trying to get to a player far
+        /// away for a while, and has got nowhere, always squeezes past whatever is in the way.
+        /// </summary>
+        /// <param name="wants">Where it is trying to go, and how fast.</param>
+        protected void Squeeze(Pass usual, Vector3 wants)
+        {
+            if (wants.sqrMagnitude < 1f || !InControl || Time.time - WiredAt < 1f || Target is not { } prey || Maths.FlatDistance(prey.Position, Position) < 8f || Maths.FlatDistance(Position, heldAt) > .7f) { heldAt = Position; heldSince = Time.time; }
+            else if (Time.time - heldSince > 2f) { heldSince = Time.time; squeezeUntil = Time.time + .8f; }
+            var now = Time.time < squeezeUntil ? Pass.Everything : usual;
+            if (now == passing) return;
+            passing = now;
+            foreach (var p in Parts) if (p) p.Body.excludeLayers = now == Pass.Everything || (now == Pass.Limbs && p != Core) ? Layers.Scenery : 0;
+        }
+
         /// <summary>Throws the whole body, limbs and all.</summary>
         public void Fling(Vector3 change)
         {
@@ -105,6 +128,8 @@ namespace SwampMonsters
 
         /// <summary>Whether it was sent flying a moment ago and may still be on its way.</summary>
         public bool Flying(float within) => Time.time - FlungAt < within;
+        /// <summary>Falls it takes of its own accord do it no harm.</summary>
+        public virtual bool Jumps => false;
         /// <summary>Things that float go where they are hit. Everything else needs to be lofted to get anywhere.</summary>
         public virtual bool Floats => false;
 

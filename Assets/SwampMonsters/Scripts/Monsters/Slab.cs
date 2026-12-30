@@ -89,14 +89,17 @@ namespace SwampMonsters
             float dist = to.magnitude;
             var dir = to / Mathf.Max(.01f, dist);
             float facing = Vector3.Dot(Core.transform.forward.Flat().normalized, dir);
+            bool level = Mathf.Abs(prey.Position.y - Position.y) < 2.2f;      // it can do nothing about somebody in a tree
 
             switch (act)
             {
                 case Act.Roam:
                     Facing = dir;
-                    Drive = dist > 9f ? dir * WalkSpeed : dist < 5f ? dir * (WalkSpeed * .8f) : Vector3.Cross(Vector3.up, dir) * (WalkSpeed * .6f);
-                    if (Reaches(to, Core.transform.forward.Flat().normalized) && cooldown < .2f && InControl) { cooldown = 1.6f; prey.Hurt(14f, dir * 8f + Vector3.up * 3f, Title); Core.Body.AddForce(dir * 2.5f, ForceMode.VelocityChange); }
-                    if (cooldown <= 0 && dist is > 4f and < 20f && facing > .8f && InControl) { act = Act.Paw; actEnds = Time.time + .95f; Sfx.Play(Sound.Growl, Position, 1f, .6f); }
+                    // Up close it bites. Further off it circles until it can charge, unless something is in the way of that.
+                    bool circles = dist is >= 5f and <= 9f && (!level || Terra.Clear(Position, prey.Position, 1f));
+                    Drive = circles ? Vector3.Cross(Vector3.up, dir) * (WalkSpeed * .6f) : dir * (dist < 5f ? WalkSpeed * .8f : WalkSpeed);
+                    if (level && Reaches(to, Core.transform.forward.Flat().normalized) && cooldown < .2f && InControl) { cooldown = 1.6f; prey.Hurt(14f, dir * 8f + Vector3.up * 3f, Title); Core.Body.AddForce(dir * 2.5f, ForceMode.VelocityChange); }
+                    if (cooldown <= 0 && dist is > 4f and < 20f && facing > .8f && level && InControl && Terra.Clear(Position, prey.Position, 1f)) { act = Act.Paw; actEnds = Time.time + .95f; Sfx.Play(Sound.Growl, Position, 1f, .6f); }
                     break;
                 case Act.Paw:
                     Facing = dir; Lift = -.16f;
@@ -111,7 +114,7 @@ namespace SwampMonsters
                     way = Vector3.RotateTowards(way, dir, (dist > 3f ? .42f : 0f) * dt, 0);
                     Facing = way; Drive = way * ChargeSpeed; Lift = -.05f;
                     if (Random.value < dt * 16f) Fx.Dust(Core.transform.TransformPoint(Random.Range(-.6f, .6f), -.9f, -.9f), .45f);
-                    if (!gored && Reaches(to, way))
+                    if (!gored && level && Reaches(to, way))
                     {
                         gored = true;
                         prey.Hurt(26f, way * 11f + Vector3.up * 5.5f, Title);

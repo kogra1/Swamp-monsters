@@ -76,24 +76,27 @@ namespace SwampMonsters
                 float dist = to.magnitude;
                 var dir = to / Mathf.Max(.01f, dist);
                 Facing = dir;
+                // Somebody just overhead is worth stretching for. It comes in close and stands on tiptoe.
+                float over = prey.Position.y - here.y;
+                bool stretch = over > 1.2f;
                 switch (act)
                 {
                     case Act.Stalk:
-                        float keep = 2.5f;
+                        float keep = stretch && over < 3.8f ? 1.5f : 2.5f;
                         Drive = dist > keep + .6f ? dir * WalkSpeed : dist < keep - .6f ? -dir * (WalkSpeed * .7f) : Vector3.zero;
                         Drive += Vector3.Cross(Vector3.up, dir) * (side * WalkSpeed * (dist < 9f ? .35f : .1f));
                         aim = rest + Vector3.ClampMagnitude((prey.Position + Vector3.up * 1.2f - rest) * .25f, .5f);
-                        if (dist < 4.2f && cooldown <= 0 && InControl) { act = Act.Wind; actEnds = Time.time + .55f; Sfx.Play(Sound.Growl, here, .8f, 1.3f); }
+                        if (dist < 4.2f && over < 3.8f && cooldown <= 0 && InControl) { act = Act.Wind; actEnds = Time.time + .55f; Sfx.Play(Sound.Growl, here, .8f, 1.3f); }
                         break;
                     case Act.Wind:
                         aim = Core.transform.TransformPoint(new Vector3(0, 1.6f, .85f));
-                        hertz = 4f; Lift = -.25f;
-                        if (dist > 2.4f) Drive = dir * WalkSpeed;    // steps in as it rears back, or it would fall short
+                        hertz = 4f; Lift = stretch ? .3f : -.25f;
+                        if (dist > (stretch ? 1.4f : 2.4f)) Drive = dir * WalkSpeed;    // steps in as it rears back, or it would fall short
                         if (Time.time < actEnds - .05f) strikeAt = prey.Position + prey.Velocity * .12f + Vector3.up * .3f;    // then it is committed
                         if (Time.time > actEnds) { act = Act.Strike; actEnds = Time.time + .38f; landed = false; }
                         break;
                     case Act.Strike:
-                        aim = strikeAt; hertz = 9f; Lift = -.7f;
+                        aim = strikeAt; hertz = 9f; Lift = stretch ? .75f : -.7f;
                         if (!landed && Head && Head.Owner == this && (Head.Centre + Head.transform.forward * .5f - prey.Position).magnitude < 1f)
                         {
                             landed = true;

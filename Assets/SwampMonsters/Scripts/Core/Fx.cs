@@ -63,6 +63,17 @@ namespace SwampMonsters
             }
         }
 
+        /// <summary>One breath of steam out of the bottles.</summary>
+        public static void Steam(Vector3 at, Vector3 move) => Host.Add(FxHost.Kind.Puff, at, move + Random.insideUnitSphere * 1.2f, Random.Range(.09f, .2f), Random.Range(.3f, .6f), White);
+
+        static readonly Color32[] leaf = { Paint.Hex(0x8DA03E), Paint.Hex(0x5F8F52), Paint.Hex(0xC98A35), Paint.Hex(0xB5562E) };
+
+        /// <summary>What comes off a crown that somebody has just gone through.</summary>
+        public static void Leaves(Vector3 at, Vector3 move)
+        {
+            for (int i = 0; i < 9; i++) Host.Add(FxHost.Kind.Chip, at + Random.insideUnitSphere * .9f, move * Random.Range(.3f, .75f) + Random.insideUnitSphere * 3f, Random.Range(.03f, .075f), Random.Range(.8f, 1.6f), Paint.Vary(leaf[i % leaf.Length], move, .12f));
+        }
+
         public static void Ripple(Vector3 at, float size) => Host.Ring(at);
 
         public static void Sizzle(Vector3 at)
@@ -89,6 +100,13 @@ namespace SwampMonsters
             Kind = FxHost.Shape.Slash, At = eye, Aim = aim, Along = along, Size = reach * .8f, Arc = arc * 1.15f, Life = strong ? .26f : .17f, Seed = strong ? 1 : 0, Color = White, Color2 = strong ? Paint.Hex(0x7DF0D0) : Paint.Hex(0xFFE9B0),
         });
 
+        /// <summary>What a point near a blow or a splash is lying on: the platform it is on, all the way to the edge and past it, or the land.</summary>
+        internal static float Level(Vector3 p, Vector3 centre)
+        {
+            float land = Terra.At(p), floor = Terra.Floor(new Vector3(centre.x, centre.y + .3f, centre.z));
+            return floor > Terra.At(centre) + 1f ? floor : land;
+        }
+
         public static void Shockwave(Vector3 at, float radius, float power)
         {
             Host.Flat(new FxHost.Mark { Kind = FxHost.Shape.Wave, At = at, Size = radius, Life = .38f, Seed = Random.value * 9f, Color = Paint.Hex(0xFFF3CF), Color2 = Sand });
@@ -98,8 +116,8 @@ namespace SwampMonsters
                 float a = (i + Random.value) * Mathf.PI * 2 / n;
                 var way = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
                 var p = at + way * (radius * Random.Range(.15f, .5f));
-                p.y = Mathf.Max(Terra.At(p), Terra.WaterLevel) + .1f;
-                bool wet = Terra.IsWet(p);
+                p.y = Mathf.Max(Level(p, at), Terra.WaterLevel) + .1f;
+                bool wet = Terra.IsWet(p) && p.y < Terra.WaterLevel + 1f;
                 if (wet) { Host.Add(FxHost.Kind.Chip, p, way * 2f + Vector3.up * Random.Range(3f, 7f), Random.Range(.05f, .12f), 1f, Paint.Hex(0x9CC6B4)); if (i % 5 == 0) Ripple(p, 1f); }
                 else
                 {
@@ -121,7 +139,7 @@ namespace SwampMonsters
                 Host.Add(FxHost.Kind.Puff, at + v * .5f, v * Random.Range(2f, 5f) + Vector3.up, radius * Random.Range(.07f, .16f), Random.Range(.7f, 1.3f), Paint.Vary(Smoke, v, .15f));
             }
             Sparks(at, Vector3.up, 22);
-            var ground = new Vector3(at.x, Terra.At(at), at.z);
+            var ground = new Vector3(at.x, Terra.Floor(at), at.z);
             if (at.y - ground.y < radius) Shockwave(ground, radius, .6f);
             Feel.ShakeAt(at, .8f, radius * 5f);
             Sfx.Play(Sound.Boom, at, 1f, Random.Range(.9f, 1.1f));
@@ -239,7 +257,8 @@ namespace SwampMonsters
         {
             if (splats.Count >= MaxSplats) splats.RemoveAt(0);
             const int n = 10;
-            var s = new Splat { Born = Time.time, Color = color, Edge = new Vector3[n], Centre = On(at) };
+            var s = new Splat { Born = Time.time, Color = color, Edge = new Vector3[n] };
+            s.Centre = On(at);
             float spin = Random.value * 6.28f;
             for (int i = 0; i < n; i++)
             {
@@ -248,7 +267,7 @@ namespace SwampMonsters
                 s.Edge[i] = On(at + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r));
             }
             splats.Add(s);
-            static Vector3 On(Vector3 p) { p.y = Terra.At(p) + .022f; return p; }
+            Vector3 On(Vector3 p) { p.y = Fx.Level(p, at) + .022f; return p; }
         }
 
         void Update()
@@ -265,7 +284,7 @@ namespace SwampMonsters
                 b.At += b.Move * dt;
                 if (b.Kind is Kind.Drop or Kind.Chip)
                 {
-                    float floor = Terra.At(b.At);
+                    float floor = Terra.Floor(b.At);
                     if (b.At.y < Terra.WaterLevel && floor < Terra.WaterLevel) { if (b.Size > .05f) Ring(b.At); bits[i] = bits[^1]; bits.RemoveAt(bits.Count - 1); continue; }
                     if (b.At.y < floor)
                     {
@@ -435,7 +454,7 @@ namespace SwampMonsters
                 Vector3 s = On(a, Mathf.Max(0, r - w)), t = On(b, Mathf.Max(0, r - w));
                 flat.Tri(p, q, t, m.Color); flat.Tri(p, t, s, m.Color);
             }
-            Vector3 On(float a, float d) { var p = m.At + new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d); p.y = Mathf.Max(Terra.At(p), Terra.WaterLevel) + .07f; return p; }
+            Vector3 On(float a, float d) { var p = m.At + new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d); p.y = Mathf.Max(Fx.Level(p, m.At), Terra.WaterLevel) + .07f; return p; }
         }
     }
 }

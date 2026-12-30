@@ -8,9 +8,26 @@ namespace SwampMonsters
     public sealed class Stamp
     {
         public readonly List<ConvexPoly> Wood = new(), Leaf = new();
-        /// <summary>The trunk, for collisions and the wire: bottom, top, radius.</summary>
-        public Vector3 TrunkA, TrunkB;
-        public float TrunkRadius;
+        /// <summary>The trunk from the ground up: its middle, and how thick it is there.</summary>
+        public readonly List<(Vector3 at, float r)> Trunk = new();
+        /// <summary>The parts of it that are in the way, as capsules.</summary>
+        public readonly List<(Vector3 a, Vector3 b, float r)> Limbs = new();
+        /// <summary>Treetops, for a hook to hold in.</summary>
+        public readonly List<ConvexPoly> Crowns = new();
+        /// <summary>What grows on it that can be stood on.</summary>
+        public readonly List<(ConvexPoly shape, SwampWorld.Deck deck)> Ledges = new();
+
+        public void Solid(Vector3 a, Vector3 b, float r) => Limbs.Add((a, b, r));
+
+        public (Vector3 at, float r) TrunkAt(float y)
+        {
+            int i = 0;
+            while (i < Trunk.Count - 2 && Trunk[i + 1].at.y < y) i++;
+            var (a, ra) = Trunk[i];
+            var (b, rb) = Trunk[i + 1];
+            float t = Mathf.InverseLerp(a.y, b.y, y);
+            return (Vector3.Lerp(a, b, t), Mathf.Lerp(ra, rb, t));
+        }
 
         public void Place(MeshPaint wood, MeshPaint leaf, Vector3 at, Quaternion turn, float scale)
         {
@@ -75,21 +92,27 @@ namespace SwampMonsters
                 Canopy(s, r, to, R(r, 1.3f, 2f), top, under);
             }
             Canopy(s, r, joints[4] + Vector3.up * .3f, R(r, 1.8f, 2.5f), top, under);
-            s.TrunkA = new Vector3(0, -.5f, 0); s.TrunkB = joints[3]; s.TrunkRadius = girth * .95f;
+            s.Solid(new Vector3(0, -.5f, 0), joints[3], girth * .95f);
             return s;
         }
 
-        static void Canopy(Stamp s, System.Random r, Vector3 at, float size, Color32 top, Color32 under)
+        public static void Canopy(Stamp s, System.Random r, Vector3 at, float size, Color32 top, Color32 under)
         {
-            s.Leaf.Add(Hull.FromPoints(Shapes.Rock(new Vector3(size, size * R(r, .32f, .5f), size * R(r, .8f, 1.1f)), 15, r.Next()).Moved(at), LeafPaint(top, under)));
-            // Beards of moss hanging off the rim.
-            int beards = r.Next(3, 6);
-            for (int i = 0; i < beards; i++)
+            var crown = Hull.FromPoints(Shapes.Rock(new Vector3(size, size * R(r, .32f, .5f), size * R(r, .8f, 1.1f)), 15, r.Next()).Moved(at), LeafPaint(top, under));
+            s.Leaf.Add(crown);
+            s.Crowns.Add(crown);
+            for (int i = r.Next(3, 6); i > 0; i--)
             {
-                float a = R(r, 0, 6.283f), d = size * R(r, .45f, .85f), len = R(r, .7f, 2.1f), w = R(r, .09f, .2f);
-                var p = at + new Vector3(Mathf.Cos(a) * d, -.05f, Mathf.Sin(a) * d);
-                s.Leaf.Add(Hull.FromPoints(Shapes.Loft(4, new Ring(p, w, w * .35f, a), new Ring(p + Vector3.down * len * .45f, w * .8f, w * .3f, a), new Ring(p + Vector3.down * len, 0, 0)), LeafPaint(under, under)));
+                float a = R(r, 0, 6.283f), d = size * R(r, .45f, .85f);
+                Beard(s, r, at + new Vector3(Mathf.Cos(a) * d, -.05f, Mathf.Sin(a) * d), R(r, .7f, 2.1f), R(r, .09f, .2f), under);
             }
+        }
+
+        /// <summary>A beard of moss.</summary>
+        public static void Beard(Stamp s, System.Random r, Vector3 at, float length, float width, Color32 color)
+        {
+            float a = R(r, 0, 6.283f);
+            s.Leaf.Add(Hull.FromPoints(Shapes.Loft(4, new Ring(at, width, width * .35f, a), new Ring(at + Vector3.down * length * .45f, width * .8f, width * .3f, a), new Ring(at + Vector3.down * length, 0, 0)), LeafPaint(color, color)));
         }
 
         /// <summary>Bare, broken and clawing.</summary>
@@ -98,7 +121,7 @@ namespace SwampMonsters
             var r = new System.Random(seed);
             var s = new Stamp();
             float height = R(r, 4f, 7f), girth = R(r, .24f, .36f);
-            Vector3 p = new(0, -.5f, 0), dir = Vector3.up;
+            Vector3 p = new(0, -.5f, 0), dir = Vector3.up, top = p;
             for (int i = 0; i < 4; i++)
             {
                 dir = (dir + new Vector3(R(r, -.35f, .35f), 0, R(r, -.35f, .35f))).normalized;
@@ -111,10 +134,10 @@ namespace SwampMonsters
                     s.Wood.Add(Beam(q, elbow, girth * .4f, girth * .24f, 4, BarkPaint(BarkPale), i));
                     s.Wood.Add(Beam(elbow, elbow + new Vector3(Mathf.Cos(a + .9f), .9f, Mathf.Sin(a + .9f)) * R(r, .5f, 1.1f), girth * .22f, .015f, 4, BarkPaint(BarkPale), i));
                 }
-                if (i == 2) s.TrunkB = q;
+                if (i == 2) top = q;
                 p = q;
             }
-            s.TrunkA = new Vector3(0, -.4f, 0); s.TrunkRadius = girth * 1.05f;
+            s.Solid(new Vector3(0, -.4f, 0), top, girth * 1.05f);
             return s;
         }
 

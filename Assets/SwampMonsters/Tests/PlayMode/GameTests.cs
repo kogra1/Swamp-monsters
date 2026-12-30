@@ -12,16 +12,20 @@ namespace SwampMonsters.Tests
     {
         Game game;
 
-        IEnumerator Open(bool begin = true)
+        IEnumerator Open(bool begin = true, int seed = 11)
         {
             Object.Destroy(GameObject.Find("TestFloor"));
             Game.Remembers = false;
             Random.InitState(7);
-            game = new GameObject("Game").AddComponent<Game>();
+            var go = new GameObject("Game");
+            go.SetActive(false);                // it builds the swamp the moment it wakes
+            game = go.AddComponent<Game>();
+            game.Seed = seed;
+            go.SetActive(true);
             yield return null;
             if (begin) game.Begin();
             game.Me.Controls.Scripted = true;
-            yield return null;
+            yield return Simulate(.05f);        // one frame may be over before physics has taken a step
         }
 
         static void KillAll() { foreach (var c in Creature.All.ToArray()) c.Die(Source.Impact); }
@@ -52,6 +56,9 @@ namespace SwampMonsters.Tests
             yield return Until(() => Creature.All.Count >= 3, 12, "monsters");
             yield return FinishWave();
             Assert.AreEqual(3, game.Idols.Count);
+            var here = game.Me.Body.position;
+            foreach (var far in new[] { new Vector3(40, 15, 0), new Vector3(0, 15, -40) }) { game.Me.Body.position = far; yield return Simulate(.05f); Fits("a long way from the idols"); }
+            game.Me.Body.position = here; game.Me.Body.linearVelocity = Vector3.zero;
 
             var idol = game.Idols[1];
             var to = (idol.Top - game.Me.Position).Flat();
@@ -63,6 +70,36 @@ namespace SwampMonsters.Tests
             game.Me.Controls.FireHeld = false;
             yield return Until(() => game.WaveNumber == 2, 6, "wave two");
             Assert.IsEmpty(game.Idols);
+        }
+
+        [UnityTest]
+        public IEnumerator A_run_begins_where_the_swamp_says()
+        {
+            yield return Open();
+            var (at, yaw) = SwampWorld.Current.Start;
+            Assert.Less(Maths.FlatDistance(game.Me.Position, at), .3f); Assert.IsTrue(game.Me.Grounded); Assert.AreEqual(0, Mathf.DeltaAngle(yaw, game.Me.Eye.transform.eulerAngles.y), 3f);
+        }
+
+        [UnityTest]
+        public IEnumerator Behind_the_title_nothing_is_stuck_in_anything([Values(11, 402, 5)] int seed)
+        {
+            yield return Open(false, seed);
+            for (int i = 0; i < 90; i++)
+            {
+                var eye = Game.TitleView(i * 4 * Mathf.Deg2Rad);
+                foreach (var it in Physics.OverlapSphere(eye.position, .5f, Layers.WorldMask | Layers.LeavesMask, QueryTriggerInteraction.Ignore)) Assert.Fail($"the camera is in {it.name} at {i * 4} degrees");
+                Assert.IsFalse(Physics.Raycast(eye.position, eye.forward, out var hit, 7f, Layers.WorldMask), $"{(hit.collider ? hit.collider.name : "")} fills the view at {i * 4} degrees");
+            }
+            for (int round = 0; round < 3; round++)
+            {
+                foreach (var c in Creature.All)
+                    foreach (var p in c.Parts)
+                        foreach (var it in Physics.OverlapBox(p.Shell.bounds.center, p.Shell.bounds.extents, Quaternion.identity, Layers.Scenery, QueryTriggerInteraction.Ignore))
+                            Assert.IsFalse(Physics.ComputePenetration(p.Shell, p.transform.position, p.transform.rotation, it, it.transform.position, it.transform.rotation, out _, out float deep) && deep > .1f, $"{c.Title} in {it.name} at {c.Position}");
+                // Whoever comes next.
+                KillAll();
+                yield return Until(() => Creature.All.Count > 0, 7, "somebody new");
+            }
         }
 
         [UnityTest]
@@ -196,7 +233,6 @@ namespace SwampMonsters.Tests
             game.Begin();
             game.Me.Controls.Scripted = true;
             game.Score.Bonus(123456);
-            game.Me.Controls.Pick = 2;                   // the wire has the longest tips
             yield return Simulate(.5f);
             var waves = Enumerable.Range(1, 12).Select(n => Wave.Number(n, new System.Random(n))).ToList();
             string Longest(System.Collections.Generic.IEnumerable<string> all) => all.OrderByDescending(s => Letters.Measure(s, 1)).First();
@@ -210,11 +246,79 @@ namespace SwampMonsters.Tests
             Fits("pause");
             game.Pause(false);
 
+            // On the wire, with the gas on and the next hook in sight.
+            var me = game.Me;
+            me.Controls.Scripted = true;
+            var deck = SwampWorld.Current.Decks.Where(d => d.At.y > 10).OrderBy(d => (d.At - me.Position).sqrMagnitude).First().At;
+            var to = deck - me.Eye.transform.position;
+            me.Face(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, -Mathf.Atan2(to.y, to.Flat().magnitude) * Mathf.Rad2Deg);
+            yield return Simulate(.1f);
+            me.Controls.Cast = me.Controls.CastHeld = me.Controls.Sprint = true;
+            yield return Until(() => me.Hauled && !me.Grounded && me.Gas.Burning, 2, "the wire and the gas");
+            Fits("in flight");
+            me.Controls.CastHeld = me.Controls.Sprint = false;
+
             Tricks.Call("DRAGGED TO HELL", 40);
             game.Me.Hurt(9999, Vector3.back, "GRANDFATHER");
             yield return Simulate(2.5f);
             Assert.AreEqual(Game.Phase.Dead, game.Now);
             Fits("death");
+        }
+
+        /// <summary>Draws the interface in this window, and tells how far the nearest claws are from this point of the world, in pen units.</summary>
+        float ClawsOff(Vector3 goal, Vector2 window)
+        {
+            using var drawn = new VertexHelper();
+            var pen = new Pen { To = drawn };
+            pen.Fit(new Rect(Vector2.zero, window));
+            game.Hud.Draw(pen);
+            Vector2 at = game.Me.Eye.WorldToViewportPoint(goal) * window;
+            // Three little triangles, a third of a turn apart, all pointing at the same place.
+            var tris = new System.Collections.Generic.List<UIVertex>();
+            drawn.GetUIVertexStream(tris);
+            var tips = new System.Collections.Generic.List<Vector2>();
+            for (int i = 0; i + 2 < tris.Count; i += 3)
+            {
+                float Side(int a, int b) => (tris[i + a].position - tris[i + b].position).magnitude / pen.Scale;
+                if (tris[i].color.r == Hud.Teal.r && tris[i].color.g == Hud.Teal.g && Mathf.Abs(Side(1, 2) - 14) < .1f && Mathf.Abs(Side(0, 1) - 14.76f) < .1f && Mathf.Abs(Side(0, 2) - 14.76f) < .1f) tips.Add(tris[i].position);
+            }
+            Assert.AreEqual(3, tips.Count, "claws drawn");
+            return ((tips[0] + tips[1] + tips[2]) / 3 - at).magnitude / pen.Scale;
+        }
+
+        /// <summary>Resizing the window or turning the view must not leave them behind: they say where the hook would go.</summary>
+        [UnityTest]
+        public IEnumerator The_claws_are_where_the_hook_would_go()
+        {
+            yield return Open();
+            var me = game.Me; var drum = me.Arsenal.Drum;
+            // Look all round for whatever stays beside the crosshair the longest.
+            float yaw = 0; int run = 0, longest = 0; Collider last = null;
+            for (int i = 0; i < 360; i++)
+            {
+                me.Face(i, -20); yield return Simulate(1 / 60f);
+                var now = drum.Ready && drum.Beside ? drum.Target : null;
+                run = now && now == last ? run + 1 : 0;
+                last = now;
+                if (run > longest) { longest = run; yaw = i - run; }
+            }
+            me.Face(yaw, -20); yield return Simulate(1 / 60f);
+            Assert.IsTrue(drum.Ready && drum.Beside, "nothing beside the crosshair anywhere");
+            void Draw(Vector2 window) { using var drawn = new VertexHelper(); var pen = new Pen { To = drawn }; pen.Fit(new Rect(Vector2.zero, window)); game.Hud.Draw(pen); }
+            for (int i = 0; i < 40; i++) { Draw(new Vector2(1920, 1080)); yield return Simulate(1 / 60f); }
+            foreach (var window in new Vector2[] { new(1920, 1080), new(1280, 1024), new(2560, 1080), new(900, 900) }) Assert.Less(ClawsOff(drum.Goal, window), 1.5f, $"in a window of {window.x} by {window.y}");
+
+            // Turning past it at two hundred degrees a second.
+            var thing = drum.Target; float worst = 0; int turns = 0;
+            for (; turns < 12; turns++)
+            {
+                me.Face(yaw += 200 / 60f, -20);
+                yield return Simulate(1 / 60f);
+                if (!drum.Ready || !drum.Beside || drum.Target != thing) break;
+                worst = Mathf.Max(worst, ClawsOff(drum.Goal, new Vector2(1920, 1080)));
+            }
+            Debug.Log($"claws off by {worst:0.0} at most in {turns} frames of turning");
+            Assert.Greater(turns, 1); Assert.Less(worst, 6f);
         }
 
         /// <summary>Any error logged along the way fails this.</summary>
@@ -243,10 +347,11 @@ namespace SwampMonsters.Tests
                 me.Face(yaw, pitch);
                 if (Chance(2)) c.Move = new Vector2(rng.Next(3) - 1, rng.Next(4) - .6f);    // mostly forward, into the thick of it
                 if (Chance(3)) { c.Fire = true; c.FireHeld = rng.Next(2) == 0; } else if (Chance(3)) c.FireHeld = false;
-                if (Chance(1)) c.Reel = !c.Reel;
-                if (Chance(1.2)) c.Pick = rng.Next(3);
+                if (Chance(1.5)) c.Cast = c.CastHeld = !c.CastHeld;
+                if (Chance(.6)) c.Sprint = !c.Sprint;
+                if (Chance(1.2)) c.Pick = rng.Next(2);
                 if (Chance(.6)) c.Kick = true;
-                if (Chance(.4)) c.Release = true;
+                if (Chance(.4)) c.Tie = true;
                 if (Chance(.6)) c.Jump = true;
                 if (Chance(.6)) c.Dash = true;
                 if (Chance(.4)) c.Cycle = rng.Next(3) - 1;

@@ -148,7 +148,8 @@ namespace SwampMonsters
                 rng = new System.Random(Seed);
                 SwampWorld.Build(Seed);
             }
-            Me = Player.Create(new Vector3(0, SwampWorld.Current.Land.At(0, -6.5f), -6.5f), 0);
+            var (at, yaw) = SwampWorld.Current.Start;
+            Me = Player.Create(at, yaw);
             Me.Sensitivity = Mathf.Lerp(.02f, .2f, look);
         }
 
@@ -161,10 +162,8 @@ namespace SwampMonsters
             Prey.Current = lure = new Lure();
             air.Set(Mood.Dusk, played ? 2f : 0f);
             Music.Heat = 0;
-            var w = SwampWorld.Current;
-            Creature.Spawn<Stilt>(At(9, 7), 200);
-            for (int i = 0; i < 4; i++) Creature.Spawn<Tick>(At(6 + i * 1.3f, 9 - i), i * 80);
-            Vector3 At(float x, float z) => new(x, w.Land.At(x, z), z);
+            Creature.Spawn<Stilt>(SwampWorld.Current.Room(new Vector3(9, 0, 7)), 200);
+            for (int i = 0; i < 4; i++) Creature.Spawn<Tick>(SwampWorld.Current.Room(new Vector3(6 + i * 1.3f, 0, 9 - i)), i * 80);
             Enter(Phase.Title);
             Menu = new Menu { At = new Vector2(130, 490) }.Add("PLAY", Begin);
             Options(Menu).Add("QUIT", Quit);
@@ -215,9 +214,7 @@ namespace SwampMonsters
         {
             var beast = Wave.Queue[0];
             Wave.Queue.RemoveAt(0);
-            var at = SwampWorld.Current.RandomEdge(Me.Position, rng);
-            var to = (Me.Position - at).Flat();
-            Waves.Arrive(beast, at, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
+            Waves.Arrive(beast, Me.Position, rng);
             nextSpawn = Time.time + Wave.Every * (Creature.All.Count < 3 ? .5f : 1f);
         }
 
@@ -351,8 +348,7 @@ namespace SwampMonsters
                     if (Creature.All.Count < 5 && Time.time >= nextSpawn)
                     {
                         nextSpawn = Time.time + 5f;
-                        var at = Quaternion.Euler(0, Random.value * 360f, 0) * Vector3.forward * 17f;
-                        at.y = Terra.At(at);
+                        var at = SwampWorld.Current.Room(Quaternion.Euler(0, Random.value * 360f, 0) * Vector3.forward * 14f);
                         Waves.Arrive(Random.value < .25f ? Beast.Stilt : Beast.Tick, at, Random.value * 360f);
                     }
                     break;
@@ -376,16 +372,30 @@ namespace SwampMonsters
         void LateUpdate()
         {
             if (Now != Phase.Title || !Me) return;
-            float a = Real.Time * .045f + .6f;
-            var eye = Me.Eye.transform;
-            var at = new Vector3(Mathf.Sin(a) * 15f, 0, Mathf.Cos(a) * 15f);
-            at.y = Mathf.Max(Terra.At(at), Terra.WaterLevel) + 2.6f;
-            eye.SetPositionAndRotation(at, Quaternion.LookRotation(new Vector3(0, 3.2f, 0) - at + Vector3.Cross(Vector3.up, at) * .25f));
+            var eye = TitleView(Real.Time * .045f + .6f);
+            Me.Eye.transform.SetPositionAndRotation(eye.position, eye.rotation);
+        }
+
+        /// <summary>What there is to see behind the title, on its way round the fire.</summary>
+        public static Pose TitleView(float a)
+        {
+            // Just outside the stones, over their tops and up at what hangs between the giants.
+            var at = new Vector3(Mathf.Sin(a) * 8.6f, 0, Mathf.Cos(a) * 8.6f);
+            at.y = Mathf.Max(Terra.At(at), Terra.WaterLevel) + 3.3f;
+            return new Pose(at, Quaternion.LookRotation(new Vector3(0, 6.4f, 0) - at + Vector3.Cross(Vector3.up, at) * .3f));
         }
     }
 
     public static class Waves
     {
+        /// <summary>Brings a monster up out of the bog somewhere at the edge of things, facing the player.</summary>
+        public static Creature Arrive(Beast beast, Vector3 player, System.Random rng)
+        {
+            var at = SwampWorld.Current.RandomEdge(player, rng, beast switch { Beast.Grandfather => 3.4f, Beast.Slab => 1.7f, Beast.Wyrm => .6f, _ => 1f }, beast == Beast.Wyrm ? 4.6f : 0);
+            var to = (player - at).Flat();
+            return Arrive(beast, at, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
+        }
+
         /// <summary>Brings a monster up out of the bog with a splash.</summary>
         public static Creature Arrive(Beast beast, Vector3 at, float yaw)
         {
